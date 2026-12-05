@@ -3,9 +3,9 @@
  * Bibelstudium-MCP-Server: wortgetreue Bibelarbeit über eine lokale
  * SQLite-Datenbank.
  *
- * Neun Lesewerkzeuge (wortgetreue deutsche Verse einzeln und im Mehrfachabruf,
- * Morphologie des Grundtextes, Konkordanz, Querverweise, Volltextsuche,
- * Editionsvergleich je Vers und je Kapitel, Serverauskunft), dazu `bible_setup`
+ * Zehn Lesewerkzeuge (wortgetreue deutsche Verse einzeln und im Mehrfachabruf,
+ * Zitatprüfung, Morphologie des Grundtextes, Konkordanz, Querverweise,
+ * Volltextsuche, Editionsvergleich je Vers und je Kapitel, Serverauskunft), dazu `bible_setup`
  * nur über stdio, drei geführte Prompts sowie Ressourcen samt URI-Vorlagen.
  * Deutsche Ausgabefelder, englische Werkzeugnamen.
  *
@@ -127,6 +127,7 @@ import { CONCORDANCE_LIMIT, handleConcordance } from "./handlers/concordance.ts"
 import { XREF_LIMIT, handleCrossrefs } from "./handlers/crossrefs.ts";
 import { handleLookup } from "./handlers/lookup.ts";
 import { MAX_STELLEN, handleLookupMany } from "./handlers/lookup-many.ts";
+import { MAX_KANDIDATEN, MAX_ZITAT_LENGTH, handleCheckQuote } from "./handlers/check-quote.ts";
 import { handleOriginal } from "./handlers/original.ts";
 import { SEARCH_LIMIT, handleSearch } from "./handlers/search.ts";
 
@@ -371,6 +372,109 @@ const LOOKUP_MANY_OUTPUT = {
     quellen: QUELLEN_SCHEMA,
   },
   required: ["stellen", "angefragt", "geliefert", "ohne_wortlaut", "fehlgeschlagen", "quellen"],
+};
+
+/** Die Antwort von `bible_check_quote`. Bedingt, oben: `hinweis` (nur wenn
+ *  etwas zu sagen ist) und `ohne_pruefung_nr` (nur wenn die Grenze Einträge
+ *  ungeprüft ließ). Je Eintrag steht allein `nr` immer da. Ein geprüfter
+ *  Eintrag trägt `translation`, `treffer`, `kurzref`, `urteil`,
+ *  `abweichungen`, `teilzitat`, `kandidaten`, `verse_geprueft`, bedingt
+ *  `nachbarvers` (nur bei `abweichend` und einer Ausgabe ohne Grenze) und
+ *  `passt_zu` (nur wenn nicht `woertlich` und eine andere Ausgabe passt); ein
+ *  gescheiterter `fehler` und, wenn es so weit kam, `kandidaten`; einer ohne
+ *  Budget `ohne_pruefung`, `kandidaten`, `verse_geprueft`, bedingt
+ *  `translation`. */
+const CHECK_QUOTE_OUTPUT = {
+  type: "object" as const,
+  properties: {
+    pruefungen: {
+      type: "array",
+      description: "One entry per requested quote, in request order.",
+      items: {
+        type: "object",
+        properties: {
+          nr: { type: "integer", description: "Position in the request, starting at 1." },
+          translation: { type: "string" },
+          treffer: { type: "integer", description: "Number of the candidate the verdict refers to." },
+          kurzref: { type: "string", description: "Short German citation form of that candidate." },
+          urteil: {
+            type: "string",
+            enum: ["woertlich", "angepasst", "abweichend"],
+            description:
+              "woertlich: verbatim. angepasst: only inflection endings, articles, an author's " +
+              "[insertion] or a skipped (round-bracket) note of the edition differ. abweichend: " +
+              "anything else, including an omitted word inside the quote.",
+          },
+          abweichungen: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                art: {
+                  type: "string",
+                  enum: ["ausgelassen", "eingefuegt", "ersetzt", "endung", "artikel", "klammer", "einfuegung_autor"],
+                },
+                zitat: { type: "string", description: "Words of the quote, where the kind has any." },
+                text: { type: "string", description: "Words of the edition, where the kind has any." },
+                klammer: { type: "string", enum: ["rund", "eckig"] },
+                nach: { type: "integer", description: "Number of quote words before this point." },
+              },
+              required: ["art", "nach"],
+            },
+          },
+          teilzitat: {
+            type: "object",
+            properties: { vorn: { type: "boolean" }, hinten: { type: "boolean" } },
+            required: ["vorn", "hinten"],
+            description: "Whether the passage continues before the first or after the last quoted word.",
+          },
+          kandidaten: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                nr: { type: "integer" },
+                kurzref: { type: "string" },
+                anfrage: { type: "string" },
+                status: {
+                  type: "string",
+                  enum: ["woertlich", "angepasst", "abweichend", "ohne_pruefung", "nicht_geprueft", "fehler"],
+                },
+                fehler: { type: "string" },
+              },
+              required: ["nr", "status"],
+            },
+          },
+          verse_geprueft: { type: "integer", description: "Verses this entry was compared against." },
+          nachbarvers: {
+            type: "string",
+            description: "A nearby verse where the quote does stand, in this data source's numbering.",
+          },
+          passt_zu: {
+            type: "array",
+            items: { type: "string" },
+            description: "Other editions (codes) in which the quote stands verbatim at the same reference.",
+          },
+          ohne_pruefung: {
+            type: "boolean",
+            description:
+              "True when the edition's per-call cap left no room to check this entry. No verdict; " +
+              "this says nothing about the quote.",
+          },
+          fehler: { type: "string", description: "Why this entry could not be checked." },
+        },
+        required: ["nr"],
+      },
+    },
+    angefragt: { type: "integer" },
+    geprueft: { type: "integer", description: "Entries that carry `urteil`." },
+    ohne_pruefung: { type: "integer", description: "Entries left unchecked by a per-call cap." },
+    ohne_pruefung_nr: { type: "array", items: { type: "integer" } },
+    fehlgeschlagen: { type: "integer", description: "Entries that carry `fehler`." },
+    hinweis: { type: "string" },
+    quellen: QUELLEN_SCHEMA,
+  },
+  required: ["pruefungen", "angefragt", "geprueft", "ohne_pruefung", "fehlgeschlagen", "quellen"],
 };
 
 /** Bedingt: `woerter[].strong`, fehlt bei allen 137 554 SBLGNT-Wörtern und bei
@@ -984,7 +1088,7 @@ const SERVER_INFO_OUTPUT = {
   ],
 };
 
-// Die neun Lesewerkzeuge lesen nur: eine lokale SQLite-Datei, nur lesend
+// Die zehn Lesewerkzeuge lesen nur: eine lokale SQLite-Datei, nur lesend
 // geöffnet, keine Schreibvorgänge, keine Nebenwirkungen, kein Netz. Beide
 // Vorgabewerte der Spezifikation sind hier falsch (readOnlyHint steht auf false,
 // openWorldHint auf true), deshalb stehen beide ausdrücklich da. destructiveHint
@@ -1146,8 +1250,9 @@ const handleListTools = async () => ({
       annotations: READ_ONLY_LOCAL,
       description:
         "Look up SEVERAL Bible passages in ONE call: exact text for up to " +
-        `${MAX_STELLEN} references, each with its own book, chapter, verses and optionally its ` +
-        "own translation (the same passage in two translations is two entries). Use this " +
+        `${MAX_STELLEN} references, each with its own book, chapter, verses (or the whole ` +
+        "reference as one string in `stelle`) and optionally its own translation (the same " +
+        "passage in two translations is two entries). Use this " +
         "instead of several bible_lookup calls whenever more than one passage is needed. " +
         "Results come back in request order; an entry that fails carries `fehler` and does " +
         "not fail the others. Never quote from memory: an entry without `text` was not " +
@@ -1160,10 +1265,17 @@ const handleListTools = async () => ({
           stellen: {
             type: "array",
             description:
-              `The passages, 1 to ${MAX_STELLEN} entries, answered in this order.`,
+              `The passages, 1 to ${MAX_STELLEN} entries, answered in this order. Each entry ` +
+              "gives either `stelle` or `book` and `chapter` (with optional `verses`).",
             items: {
               type: "object",
               properties: {
+                stelle: {
+                  type: "string",
+                  description:
+                    'The whole German reference as one string, e.g. "Joh 3,16", "Röm 8,28-30", ' +
+                    '"Ps 23", "Jud 3". Use instead of book/chapter/verses, not together with them.',
+                },
                 book: {
                   type: "string",
                   description: 'Book name in German (e.g. "Jesaja", "1. Mose", "Römer", "Ps", "Mt")',
@@ -1181,7 +1293,11 @@ const handleListTools = async () => ({
                     "Translation code for this entry only; overrides the call-wide `translation`.",
                 },
               },
-              required: ["book", "chapter"],
+              // Kein `required` mehr seit dem Feld `stelle`: Ein Eintrag braucht
+              // entweder `stelle` oder `book` und `chapter`, und das lässt sich
+              // nur mit einer Vereinigung (`anyOf`) ausdrücken, die es in keinem
+              // Schema dieses Servers gibt und deren Behandlung durch Clients
+              // nicht gemessen ist. Geprüft wird im Handler, mit Meldung.
             },
           },
           translation: translationArg("Translation for all entries that do not name their own:"),
@@ -1189,6 +1305,66 @@ const handleListTools = async () => ({
         required: ["stellen"],
       },
       outputSchema: LOOKUP_MANY_OUTPUT,
+    },
+    // Die Zitatprüfung. Die Beschreibung sagt zuerst, wofür sie da ist, weil
+    // ein Client mit Werkzeugsuche Namen und Anfang liest; die Wahl zwischen
+    // Nachschlagen und Prüfen soll dort fallen und nicht nach zwanzig Abrufen
+    // samt Vergleich im Modell.
+    {
+      name: "bible_check_quote",
+      annotations: READ_ONLY_LOCAL,
+      description:
+        "Check whether quoted Bible wording matches the edition, word by word: up to " +
+        `${MAX_STELLEN} quotes per call, each with 1 to ${MAX_KANDIDATEN} candidate passages ` +
+        "(the references near the quote, most likely first). Returns a verdict per quote " +
+        "(woertlich / angepasst / abweichend) and the exact differences: omitted, inserted or " +
+        "replaced words, changed endings or articles, skipped bracketed notes. Use it to verify " +
+        "quotes in a text instead of looking each passage up and comparing yourself. Ellipses " +
+        "(… or [...]) in the quote mark intended omissions; [words] in square brackets mark the " +
+        "author's insertions. Editions that cap verbatim quoting apply the cap to every verse " +
+        "checked; quotes beyond it come back with `ohne_pruefung` and no verdict.",
+      inputSchema: {
+        type: "object" as const,
+        properties: {
+          pruefungen: {
+            type: "array",
+            description: `The quotes to check, 1 to ${MAX_STELLEN} entries, answered in this order.`,
+            items: {
+              type: "object",
+              properties: {
+                zitat: {
+                  type: "string",
+                  description: `The quoted wording as it stands in the text, at most ${MAX_ZITAT_LENGTH} characters.`,
+                },
+                kandidaten: {
+                  type: "array",
+                  description:
+                    `1 to ${MAX_KANDIDATEN} passages the quote may come from, most likely first; ` +
+                    "checking stops at the first that matches. Each gives either `stelle` or " +
+                    "`book` and `chapter` (with optional `verses`).",
+                  items: {
+                    type: "object",
+                    properties: {
+                      stelle: { type: "string", description: 'German reference as one string, e.g. "Joh 3,16".' },
+                      book: { type: "string", description: 'Book name in German (e.g. "Jesaja", "1. Mose", "Röm")' },
+                      chapter: { type: "number", description: "Chapter number" },
+                      verses: { type: "string", description: 'Verse(s), e.g. "4", "16-17". Omit for the whole chapter.' },
+                    },
+                  },
+                },
+                translation: {
+                  type: "string",
+                  description: "Translation code for this quote; overrides the call-wide `translation`.",
+                },
+              },
+              required: ["zitat", "kandidaten"],
+            },
+          },
+          translation: translationArg("Translation for all quotes that do not name their own:"),
+        },
+        required: ["pruefungen"],
+      },
+      outputSchema: CHECK_QUOTE_OUTPUT,
     },
     {
       name: "bible_original",
@@ -2452,6 +2628,9 @@ const dispatchCallTool = async (request: CallToolRequest): Promise<CallToolResul
   if (toolName === "bible_lookup_many") {
     return handleLookupMany(rawArgs);
   }
+  if (toolName === "bible_check_quote") {
+    return handleCheckQuote(rawArgs);
+  }
   if (toolName !== "bible_lookup") {
     // InvalidParams, nicht InternalError: Das eigene Beispiel der Spezifikation
     // für diesen Fall lautet `{"code": -32602, "message": "Unknown tool: …"}`
@@ -2579,7 +2758,8 @@ function createServer(): Server {
         `Quote scripture only from the bible_* tools, never from memory. ` +
         `For two or more passages use bible_lookup_many (one call) rather than several ` +
         `bible_lookup calls; to see which verses of an NT chapter differ between the Greek ` +
-        `editions use bible_compare_chapter before bible_compare. ` +
+        `editions use bible_compare_chapter before bible_compare; to verify quoted wording ` +
+        `against the edition use bible_check_quote. ` +
         `When asked which server or MCP version is running, report this version.`,
     }
   );

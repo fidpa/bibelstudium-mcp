@@ -47,6 +47,10 @@
       "description": "Mehrere Stellen in einem Abruf, auch dieselbe Stelle in mehreren Übersetzungen. Die Grenze von 20 Versen der Schlachter 1951 gilt über den ganzen Abruf."
     },
     {
+      "name": "bible_check_quote",
+      "description": "Prüft Zitate Wort für Wort gegen den Wortlaut einer Übersetzung und nennt jede Abweichung: ausgelassene, eingefügte und ersetzte Wörter, geänderte Endungen und Artikel. Bei der Schlachter 1951 zählt jeder geprüfte Vers auf die Grenze von 20 Versen je Abruf."
+    },
+    {
       "name": "bible_original",
       "description": "Grundtext Wort für Wort mit Grundform, Strong-Nummer und aufgelöster Morphologie, für einen Vers oder bis zu zehn Verse eines Kapitels."
     },

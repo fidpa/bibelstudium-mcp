@@ -795,7 +795,7 @@ export function parseVerses(versesStr: string): number[] {
   return [...new Set(verses)].sort((a, b) => a - b);
 }
 
-function lookupVerses(
+export function lookupVerses(
   translation: TranslationCode,
   bookId: number,
   chapter: number,

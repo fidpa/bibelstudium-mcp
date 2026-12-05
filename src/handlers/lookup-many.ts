@@ -31,6 +31,7 @@ import type { FehlerKlasse } from "../metriken.ts";
 import { quellen, translationQuelle } from "../editions.ts";
 import { TRANSLATIONS, type TranslationCode } from "../translations.ts";
 import { noteMaxHinweis, verseBudget, type VerseBudget } from "../verse-budget.ts";
+import { eintragZuStelle } from "../stellen-parser.ts";
 import {
   bracketHints,
   errorResult,
@@ -49,10 +50,11 @@ export const MAX_STELLEN = 30;
 
 const stellenRequired =
   `Error: 'stellen' is required: an array of 1 to ${MAX_STELLEN} passages, each ` +
-  `{ book, chapter, verses?, translation? }`;
+  `{ book, chapter, verses?, translation? } or { stelle, translation? }`;
 const stellenTooMany = `Error: 'stellen' must list at most ${MAX_STELLEN} passages per call`;
 const eintragKeinObjekt =
-  "Error: each entry in 'stellen' must be an object { book, chapter, verses?, translation? }";
+  "Error: each entry in 'stellen' must be an object { book, chapter, verses?, translation? } " +
+  "or { stelle, translation? }, not a bare string";
 
 /** Wie der Aufrufer die Stelle geschrieben hat, für Einträge ohne `reference`. */
 function anfrageText(eintrag: unknown): string {
@@ -60,6 +62,9 @@ function anfrageText(eintrag: unknown): string {
     return JSON.stringify(eintrag ?? null).slice(0, 80);
   }
   const e = eintrag as Record<string, unknown>;
+  if (typeof e["stelle"] === "string") {
+    return e["stelle"].slice(0, 80) + (typeof e["translation"] === "string" ? ` (${e["translation"].slice(0, 20)})` : "");
+  }
   const vers = e["verses"] ?? e["verse"];
   const teile = [
     typeof e["book"] === "string" ? e["book"].slice(0, 50) : JSON.stringify(e["book"] ?? null).slice(0, 50),
@@ -99,6 +104,9 @@ export function handleLookupMany(rawArgs: unknown) {
   // Gleiche Sätze zur Verszählung gelten oft mehreren Einträgen desselben
   // Kapitels; gesammelt wird je Satz, wen er betrifft.
   const zaehlungen = new Map<string, string[]>();
+  // Ebenso die Sätze des Stellenparsers (Teilvers, Zahl allein als Vers), je
+  // Satz mit den Nummern der Einträge, die er betrifft.
+  const parserHinweise = new Map<string, number[]>();
   let geliefert = 0;
   let ohneWortlaut = 0;
 
@@ -115,27 +123,37 @@ export function handleLookupMany(rawArgs: unknown) {
       return;
     }
     const eintrag = roh as {
+      stelle?: unknown;
       book?: unknown;
       chapter?: unknown;
       verses?: unknown;
       verse?: unknown;
       translation?: unknown;
     };
+    const form = eintragZuStelle(eintrag);
+    if ("error" in form) {
+      scheitert(form.error, form.klasse);
+      return;
+    }
     const stelle = pruefeStelle(
       {
-        ...eintrag,
+        book: form.book,
+        chapter: form.chapter,
+        verses: form.verses,
+        verse: form.verse,
         // Die Ausgabe des Eintrags geht vor, sonst gilt die des Abrufs.
         translation:
           eintrag.translation === undefined || eintrag.translation === null || eintrag.translation === ""
             ? args.translation
             : eintrag.translation,
       },
-      "Error: 'book' is required in every entry (e.g. 'Jesaja', '1. Mose', 'Römer')."
+      "Error: every entry needs 'book' and 'chapter' (e.g. 'Jesaja', '1. Mose', 'Römer'), or 'stelle' (e.g. \"Joh 3,16\")."
     );
     if ("error" in stelle) {
       scheitert(stelle.error, stelle.klasse);
       return;
     }
+    for (const satz of form.hinweise) parserHinweise.set(satz, [...(parserHinweise.get(satz) ?? []), nr]);
 
     const b = budgetFuer(stelle.code);
     const teile = lookupTeile(stelle.code, stelle.bookId, stelle.chapter, stelle.verses, b.verse, b.noten);
@@ -219,6 +237,9 @@ export function handleLookupMany(rawArgs: unknown) {
   }
   for (const [satz, kurzrefs] of zaehlungen) {
     hinweise.push(`Zu ${kurzrefs.join("; ")}: ${satz}`);
+  }
+  for (const [satz, nummern] of parserHinweise) {
+    hinweise.push(`Zu Eintrag ${nummern.join(", ")}: ${satz}`);
   }
   // Die Nennungspflicht einmal, gleich wie viele Einträge sie trifft: Der Satz
   // verweist auf 'quellen', und dort steht jede Ausgabe genau einmal.

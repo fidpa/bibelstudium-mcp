@@ -73,30 +73,14 @@ Verhalten.
 
 ## `GET /mcp` antwortet 405, weil die 200 eine Wiederverbindungsschleife fütterte
 
-*Gemessen 03.08.2026 am laufenden Dienst.*
+*Befund vom 03.08.2026.*
 
-Vom 1. August an zeigte die Nutzungsansicht ein Plateau, das kein Nutzungsprofil
-ist: über elf Stunden am Stück eine gleichbleibende Rate, fast ausschließlich
-Status 200. Der naheliegende Verdacht war ein Bot, der den authlosen Endpunkt
-gefunden hat, und die naheliegende Antwort eine Sperre. Beides war falsch.
-
-### Was gemessen wurde
-
-| Größe | Wert |
-|-------|------|
-| Anfragerate, laufend | 56 Anfragen in 60 s, also 0,93 je Sekunde |
-| Methoden binnen 24 h | **GET 41 430**, POST 389, DELETE 2 |
-| Status 404 | 22 von 106 466 |
-| Von der Ratenbegrenzung abgewehrt | 7 von 41 820 |
-| Mittlere Antwortgröße | 797 Byte |
-| Vollständige Handschläge | 149 auf 106 466 Anfragen |
-
-Drei Schlüsse daraus, jeder für sich tragend. Es ist **kein Pfadsucher**: 22
-Antworten mit 404 sind das Gegenteil davon. Es wird **nichts abgerufen**: Die
-mittlere Antwort ist kleiner als ein einzelner Vers (1245 Byte); wäre es
-`tools/list` gewesen, hätten bei 15 266 Byte je Antwort rund 650 MB fließen
-müssen statt der gemessenen 34 MB. Und **99,1 Prozent sind GET**, ein Kanal, über
-den dieser Server nie etwas ausliefert.
+Am HTTP-Endpunkt lief über Stunden eine gleichbleibende Rate von Anfragen, fast
+ausschließlich `GET /mcp` mit Status 200 und leerem Rumpf. Der naheliegende
+Verdacht war ein Bot, der den authlosen Endpunkt gefunden hat, und die
+naheliegende Antwort eine Sperre. Beides war falsch: Es wurden keine Pfade
+abgesucht und nichts abgerufen, und der Takt passte genau zu einem Client, der
+sich jede Sekunde neu verbindet.
 
 ### Die Ursache stand im eigenen Code
 
@@ -109,8 +93,8 @@ sofort, und die Wiederverbindung greift mit `initialReconnectionDelay: 1000`.
 `maxRetries: 2` fängt das nicht ab, und das ist der Teil, der beim Lesen des
 Codes nicht ins Auge springt: Der Zähler gilt **gescheiterten** Verbindungen.
 Eine 200 gilt als geglückt und setzt ihn zurück. Damit läuft die Schleife ohne
-Ende, im Takt von 1000 ms zuzüglich Umlaufzeit. Gemessen 0,93 Anfragen je
-Sekunde, was auf die Nachkommastelle zusammenfällt.
+Ende, im Takt von 1000 ms zuzüglich Umlaufzeit, und genau diesen Takt zeigte
+der Endpunkt.
 
 Auf 405 kehrt derselbe Client wortlos zurück; der Kommentar an der Stelle nennt
 es „an expected case that should not trigger an error", und der Aufrufer arbeitet
@@ -132,16 +116,13 @@ davor greift bei offenen Verbindungen schlecht.
 
 ### Verworfen: sperren
 
-Der Verkehr kam aus Anschlussnetzen eines Endkundenanbieters, nicht aus einem
-Rechenzentrum, mit Lücken im Tagesverlauf, wie sie ein Gerät erzeugt, das an- und
-ausgeschaltet wird. Eine Sperre hätte einen **rechtmäßigen Client** ausgesperrt
-und die Ursache unberührt gelassen. Das ist die eigentliche Lehre des Vorgangs:
-Der Befund sah nach Angriff aus, und die Maßnahme gegen Angriffe hätte den
-Schaden vergrößert. Diagnose vor Therapie, auch wenn die Therapie billig ist.
+Eine Sperre hätte einen **rechtmäßigen Client** ausgesperrt und die Ursache
+unberührt gelassen. Das ist die eigentliche Lehre des Vorgangs: Der Befund sah
+nach Angriff aus, und die Maßnahme gegen Angriffe hätte den Schaden vergrößert.
+Diagnose vor Therapie, auch wenn die Therapie billig ist.
 
-Nebenbefund: Von 41 820 Anfragen hat die Ratenbegrenzung **7** abgewehrt. Sie
-wirkt gegen Stöße, wie beim Setzen nachgewiesen, aber das reale Aufkommen lag
-stets unter ihrer Schwelle. Für dieses Plateau war sie nie zuständig.
+Die Ratenbegrenzung war dafür nie zuständig: Sie wirkt gegen Stöße, und eine
+Anfrage je Sekunde liegt unter ihrer Schwelle.
 
 ### Warum die frühere Begründung fiel
 
@@ -149,8 +130,8 @@ An der Stelle stand, 200 sei die gemessene Angleichung an den einzigen
 nachweislich funktionierenden fremden Connector. Das war eine Beobachtung an
 fremdem Gerät (n=1) und nie ein Beleg, dass claude.ai die 200 **braucht**; die
 Fehlersuche-Anleitung von Claude nennt 405 beim Erreichbarkeitstest ausdrücklich
-als unbedenklich. Was fehlte, war der Preis der Vorsicht, und der ist jetzt
-beziffert: rund 40 000 Anfragen am Tag ohne jede Nutzlast.
+als unbedenklich. Was fehlte, war der Preis der Vorsicht: ein Vielfaches der
+echten Anfragen, jede ohne Nutzlast.
 
 ---
 
@@ -390,9 +371,9 @@ deshalb ein gemessener Client sein, kein Kalendertag. `noteProtocolVersion()`
 liefert diese Messung.
 
 **Anlass ist ein Client, der hier scheitert, nicht einer, der fragt** (geschärft
-24.11.2026). Seit dem 20.08.2026 fragt am gehosteten Dienst fast nach jedem
-Neustart ein Client nach 2026-07-28 und fällt dann zurück; die Logzeile schlägt
-also regelmäßig an und ist ein Anlass zum Hinsehen, nicht zum Umbau. Die Frage
+24.11.2026). Clients, die beide Revisionen sprechen, fragen zuerst nach
+2026-07-28 und fallen dann auf `initialize` zurück. Die Logzeile zeigt auch sie
+an; sie ist ein Anlass zum Hinsehen, nicht zum Umbau. Die Frage
 wird neu gestellt, wenn ein verbreiteter Client belegt ist, der nicht
 zurückfällt, oder wenn die 1.x-Linie keine Sicherheitsfassungen mehr bekommt.
 Die befürchtete stille Antwort unter alter Semantik trifft nur Anfragen ohne die
@@ -1275,18 +1256,17 @@ Auftrags.
 
 ## Kein Fund ist ein Ergebnis, und ein Fehler bekommt eine Klasse
 
-*Gemessen 13. und 17.11.2026, an der Schlussbilanz des gehosteten Dienstes
-(Version 0.6.32, 50 Tage Laufzeit) und an 1353 Aufrufen eines einzelnen
-Clients aus fünf Wochen.*
+*Gemessen 13. und 17.11.2026, an den Zählern je Werkzeug und Ausgang und an
+einer Stichprobe echter Aufrufe eines einzelnen Clients.*
 
-**Der Befund.** Die Bilanz wies `bible_search` mit 89 Fehlern auf 269 Erfolge
-aus, `bible_concordance` mit 132 auf 961, `bible_crossrefs` mit 43 auf 3. Zwei
-Dinge ließen sich daran nicht ablesen. Erstens, wie viele dieser Fehler gar
+**Der Befund.** Bei `bible_search`, `bible_concordance` und `bible_crossrefs`
+stand ein auffälliger Teil der Aufrufe als Fehler da. Zwei Dinge ließen sich
+daran nicht ablesen. Erstens, wie viele dieser Fehler gar
 keine waren: „Keine Treffer" und „Keine Vorkommen" gingen als `isError` hinaus,
 obwohl die Anfrage richtig gestellt war. Zweitens, woran der Rest scheiterte:
 Der Zähler kannte den Ausgang, nicht die Ursache. Bei `bible_crossrefs` war die
 naheliegende Erklärung (leere Ergebnisse) nachweislich falsch, denn 29 364 der
-31 102 Verse führen Verweise; was die 43 Fehler waren, blieb unbekannt.
+31 102 Verse führen Verweise; was dort scheiterte, blieb unbekannt.
 
 **Was ein leeres Ergebnis ist, und was nicht.** Erfolg mit der Zahl null wird
 nur, was eine Zahl ist. Drei Lagen sehen gleich aus und sind es nicht:
@@ -1882,14 +1862,12 @@ Wörter, die die Edition nicht führt.
 
 ## Zwei Bündelwerkzeuge, obwohl ein eigenes Werkzeug schon einmal verworfen wurde
 
-*Gemessen 17.11.2026 an 1353 Aufrufen eines einzelnen Clients aus fünf Wochen
-(951 davon `bible_lookup`), an allen 260 NT-Kapiteln und an vier Probeläufen
-gegen einen lokalen Server.*
+*Gemessen 17.11.2026 an einer Stichprobe echter Aufrufe eines einzelnen Clients,
+an allen 260 NT-Kapiteln und an vier Probeläufen gegen einen lokalen Server.*
 
 **Der Befund.** Die Werkzeuge wurden nicht einzeln gerufen, sondern in Stapeln:
-1291 der 1353 Aufrufe standen neben anderen in derselben Nachricht, bis zu 19
-auf einmal. Von den 182 Stapeln aus `bible_lookup` umfassten die meisten wenige
-Verse. Jeder Aufruf trug Quellenangabe und Hinweise ein eigenes Mal, und die
+95 % der Aufrufe standen neben anderen in derselben Nachricht, bis zu 19 auf
+einmal. Die meisten Stapel aus `bible_lookup` umfassten wenige Verse. Jeder Aufruf trug Quellenangabe und Hinweise ein eigenes Mal, und die
 Dichte reichte am gehosteten Endpunkt bis an dessen Ratenbegrenzung (bis zu 20
 Aufrufe in zehn Sekunden, dreimal 429). `bible_original` lief je Kapitel bis zu
 elfmal nacheinander, `bible_compare` Vers um Vers, ohne zu wissen, welcher Vers
@@ -1926,13 +1904,13 @@ und `bible_compare`, und den Namen, die neben ihren Geschwistern sortieren.
 Die Zusage lautet „je Abruf", und ein Abruf mit zwanzig Stellen ist einer. Wer
 sie je Eintrag vergäbe, lieferte in einem Abruf ein Vielfaches aus. Das hat
 einen Preis, und er ist gemessen: Als Mehrfachabruf gefahren, berührt die
-Grenze 20 der 182 Stapel; 75 von 875 Einträgen kommen ohne Wortlaut zurück
-(`ohne_wortlaut`), 11 gekürzt. Sie stehen als solche da, mit der Anfrage, und
+Grenze 11 % der Stapel; knapp 9 % der Einträge kommen ohne Wortlaut zurück
+(`ohne_wortlaut`), gut 1 % gekürzt. Sie stehen als solche da, mit der Anfrage, und
 keine Antwort fordert zum Nachladen auf (wie bei `bible_lookup`).
 
-**Die Wirkung, an denselben 951 Aufrufen nachgestellt:** 258 Abrufe statt 951
-(73 % weniger), 551 083 statt 780 956 Zeichen Antwort (29 % weniger; die
-Quellenangabe steht einmal je Abruf statt je Stelle).
+**Die Wirkung, an denselben Aufrufen nachgestellt:** 73 % weniger Abrufe und
+29 % weniger Zeichen Antwort (die Quellenangabe steht einmal je Abruf statt je
+Stelle).
 
 **Die Kapitelübersicht braucht mehr als „weicht ab".** 5311 der 7961 NT-Verse
 weichen in mindestens einem Editionspaar ab (byzantine↔tr 1489,
@@ -1950,9 +1928,11 @@ mit der Meldung, die `bible_lookup` gäbe, und zählt in den Metriken mit seiner
 Fehlerklasse, obwohl der Aufruf als `ok` endet. Erst wenn kein Eintrag Wortlaut
 liefert, ist der Abruf ein Fehler.
 
-**Nicht gebaut:** Stellenangaben als Zeichenkette („Joh 3,16; Röm 8,28"). Das
-verlangt, deutsche Stellenangaben zu zerlegen, samt einkapitliger Bücher, und
-gehört zu einem eigenen Vorhaben.
+**Damals nicht gebaut:** Stellenangaben als Zeichenkette („Joh 3,16; Röm
+8,28"). Das verlangt, deutsche Stellenangaben zu zerlegen, samt einkapitliger
+Bücher, und gehört zu einem eigenen Vorhaben. Seit 0.7.2 gibt es das Feld
+`stelle`, eine Angabe je Eintrag; siehe „Zitate werden gegen eine benannte Stelle
+geprüft" unten.
 
 ## Der Import setzt ein Leerzeichen, wo die Quelle mit Auszeichnung trennt
 
@@ -2025,3 +2005,85 @@ nächsten ohnehin nötigen Neubau ablöst. Ein Index auf `original_words`
 für die Konkordanz (25 ms auf 0,1 ms) ist ebenfalls nicht gebaut: 29 MB
 Datenbank (167 auf 196 MB) und ein Handgriff an jeder bestehenden Datei, für
 ein Werkzeug, das heute in 26 bis 48 ms antwortet.
+
+## Zitate werden gegen eine benannte Stelle geprüft
+
+*Entschieden und gemessen 05.12.2026.*
+
+**Der Anlass.** Wer ein Buch mit vielen Kurzzitaten prüft, hält jedes gegen den
+Wortlaut der zugesagten Ausgabe. Ohne den Server geschieht das gegen eine selbst
+geführte Liste, und zwei Fehler gehen dabei durch: Eine Liste, die aus dem
+Gedächtnis gefüllt wurde, bestätigt ein gleich falsches Zitat, und eine
+Auslassung von einem einzigen Wort fällt zwischen erlaubten Anpassungen
+(Endung, Artikel) nicht auf. `bible_check_quote` vergleicht gegen die Ausgabe
+selbst und benennt jede Abweichung mit ihrer Art.
+
+**Die Grenze des Werkzeugs: Es prüft eine benannte Stelle, es sucht keine.** Ein
+Zitat im Fließtext zu finden und der richtigen Angabe zuzuordnen hängt an
+Satzgrenzen, am Abschnitt, in dem es steht, und an Angaben ohne Buch („(2,14)").
+Das ist eine Heuristik, und eine geschätzte Zuordnung, die geprüft aussieht, ist
+schlimmer als keine (dieselbe Regel wie bei der Verszählung oben). Der Aufrufer
+schickt deshalb je Zitat bis zu fünf mögliche Stellen, die wahrscheinlichste
+zuerst; geprüft wird bis zur ersten, die wörtlich oder angepasst passt.
+
+**Die Wortlaut-Grenze gilt für jeden geprüften Vers**, auch wenn das Urteil
+„wörtlich" lautet und kein Wort der Ausgabe hinausgeht. Eine Prüfung bestätigt
+Wortlaut; über das Urteil ließe sich sonst Wort für Wort erfragen, was die
+Grenze zurückhält. Der Preis sind mehr Abrufe für den, der viele Zitate prüft.
+Anders als bei `nimmGanz` sperrt eine Ablehnung nichts: Jeder Kandidat steht
+für sich, und ein zu langer vorn soll einen einzelnen Vers dahinter nicht
+ungeprüft lassen. Der Vergleich mit Nachbarversen und anderen Ausgaben liest nur
+Ausgaben ohne Grenze.
+
+**Der Abgleich ist eine semiglobale Ausrichtung über Wörter**, je Stück zwischen
+zwei Auslassungszeichen. Das Stück muss ganz aufgehen, im Vers ist vorn und
+hinten alles frei, denn ein Zitat ist fast immer ein Ausschnitt. Die Kosten
+stehen in drei Stufen, und jede Ungleichung ist an einem Fall gemessen: Ein
+fehlendes Verswort ist billig (sonst erscheint eine längere Auslassung als
+Reihe ersetzter Wörter vor ihr), ein eingefügtes Zitatwort teurer als ein
+ersetztes (sonst gewinnt am Rand das Einfügen gegen den Ersatz), ein ersetztes
+billiger als Einfügen plus Fehlen. Unter zwei Kandidaten mit gleichem Urteil
+liefert der mit den geringeren Kosten die Abweichungen.
+
+**Drei Setzungen, keine Messwerte:**
+
+- *Endung*: gleicher Wortanfang ab vier Zeichen, beide Reste aus {„", e, en,
+  em, er, es, n, s, ns, ens}, Umlaute nur im Vergleich gefaltet. Erkennt
+  Kasusanpassungen und „Vater/Väter". In Kauf genommen: Ein Wortwechsel mit
+  gleichem Anfang und passender Endung gilt als Endung. Eine Stammformreduktion
+  (Snowball) wäre nicht nachweislich besser und brächte eine Abhängigkeit.
+- *Artikel*: gewechselt, eingefügt oder ausgelassen eine eigene Art, weil Zitate
+  ihn beim Einpassen in den Satz am häufigsten ändern.
+- *Klammern*: In Elberfelder (8003 Verse) und Menge (9380) stehen Anmerkungen
+  der Ausgabe in runden Klammern im Verstext (gemessen 05.12.2026). Eine ganz
+  übergangene runde Gruppe ist eine Anpassung. Wörter in eckigen Klammern sind
+  Ergänzungen der Übersetzer und gehören zum Wortlaut; eine übergangene eckige
+  Gruppe ist eine Abweichung. Gruppen, die über eine Versgrenze laufen, werden
+  über die ganze Stelle markiert.
+
+**Die Versnummern sind die der Datenquelle.** Luther, Elberfelder und Schlachter
+1951 zählen in dieser Datenbank die Psalmüberschrift in den ersten Vers ein
+(Psalm 3 hat dort 8 Verse, bei Menge und Schlachter 2000 9). Wer aus dem Druck
+zitiert, trifft damit den Nachbarvers. Weicht ein Zitat ab, verschiebt die
+Prüfung die Stelle deshalb um bis zu zwei Verse und nennt einen Treffer als
+`nachbarvers`. Verschiebungen über die Kapitelgrenze fängt das nicht.
+
+**Stellenangaben als Zeichenkette** (`stelle`) lösen das Buch nur über einen
+exakten Alias auf, nie über die unscharfe Namenssuche, die „Jo" zu Josua führt.
+Mehrdeutiges wird abgewiesen statt gedeutet: „ff", „Joh 3.16", eine Angabe über
+die Kapitelgrenze, mehrere Angaben in einer Zeichenkette.
+
+**Verworfen:**
+
+- *Eine fertige Bibliothek für Stellenangaben.* Die verbreitete unterstützt
+  Deutsch, kennt aber nur englische Verszählungen (Joel 4 fehlt) und brächte
+  eine zweite Aliasquelle neben `aliases`.
+- *Nackte Zeichenketten in `stellen`.* Ein Eintrag als Zeichenkette oder Objekt
+  verlangte die erste Vereinigung (`anyOf`) in einem Schema dieses Servers;
+  wie Clients sie behandeln, ist nicht gemessen. Das Feld `stelle` im Objekt
+  sagt dasselbe ohne sie.
+- *Eine Vers-auf-Vers-Abbildung über STEPBible TVTMS* (CC BY 4.0). Die Tabelle
+  ist geprüft und frei, nennt die hier geführten deutschen Ausgaben aber nicht
+  namentlich, und die Zählung der Datenquelle müsste ihr erst zugeordnet werden.
+  Die Prämisse „eine geprüfte Tabelle liegt nicht vor" in den beiden Abschnitten
+  zur Verszählung oben gilt damit nur noch eingeschränkt; offen, nicht verworfen.

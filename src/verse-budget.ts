@@ -129,6 +129,26 @@ export function gekuerztFeld(
 }
 
 /**
+ * Bewilligt `anzahl` Verse ganz oder gar nicht, **ohne** zu sperren, und
+ * belastet bei Ablehnung nichts.
+ *
+ * Für `bible_check_quote`: Dort steht jeder Kandidat für sich, eine Lücke in der
+ * Antwort ist kein Loch in einem Abschnitt, sondern ein Kandidat mit dem Status
+ * `ohne_pruefung`. Mit `nimmGanz` sperrte ein langer Kandidat vorn alle
+ * folgenden, auch einen einzelnen Vers, der noch gepasst hätte. Gezählt wird
+ * eine Ablehnung beim Aufrufer, nicht hier: `ohneWortlaut` zählt Verse ohne
+ * Text, eine Prüfung liefert aber keinen Text, sondern ein Urteil.
+ *
+ * Eine freie Funktion und keine Methode am Budget, damit `teilBudget` und jede
+ * künftige Form des Budgets sie nicht eigens umsetzen müssen; sie benutzt nur
+ * `nimm`, das bei passender Anzahl voll bewilligt.
+ */
+export function nimmWennGanz(b: VerseBudget, anzahl: number): boolean {
+  if (b.verseMax !== null && b.imWortlaut + anzahl > b.verseMax) return false;
+  return b.nimm(anzahl) === anzahl;
+}
+
+/**
  * Ein Teilbudget, das aus einem Hauptbudget schöpft, aber höchstens `hoechstens`
  * Verse nimmt.
  *

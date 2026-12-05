@@ -32,6 +32,7 @@ import { concordanceBuendel } from "./golden/concordance.ts";
 import { searchBuendel } from "./golden/search.ts";
 import { lookupBuendel } from "./golden/lookup.ts";
 import { lookupManyBuendel } from "./golden/lookup-many.ts";
+import { checkQuoteBuendel } from "./golden/check-quote.ts";
 import { promptsBuendel } from "./golden/prompts.ts";
 import { ressourcenBuendel } from "./golden/ressourcen.ts";
 import { wortlautGrenzeBuendel } from "./golden/wortlaut-grenze.ts";
@@ -58,6 +59,7 @@ await fahre([
   searchBuendel,
   lookupBuendel,
   lookupManyBuendel,
+  checkQuoteBuendel,
   promptsBuendel,
   ressourcenBuendel,
   wortlautGrenzeBuendel,
@@ -81,4 +83,4 @@ pruefeWerkzeugAbdeckung();
  * Sie hängt am geladenen Bestand: Ohne die Ausgabe mit Apparat entfallen die
  * Fußnotenfälle.
  */
-abschluss(1395);
+abschluss(1553);

@@ -187,7 +187,26 @@ for (const s of sample) {
         ...geladeneUebersetzungen.map((translation) => ({ book, chapter: s.chapter, verses: String(s.verse), translation })),
         ...geladeneUebersetzungen.map((translation) => ({ book, chapter: s.chapter, translation })),
         { book: "Xyzbuch", chapter: 1 },
+        { stelle: `${book} ${s.chapter},${s.verse}` },
       ],
+    },
+  ]);
+  // Die Zitatprüfung: dasselbe Zitat je geladener Ausgabe gegen den
+  // Stichprobenvers und seinen Nachbarn, dazu ein gescheiterter Kandidat. Das
+  // Zitat passt fast nie; geprüft wird die Gestalt der Antwort, und
+  // `abweichend` ist der Zweig mit den meisten bedingten Feldern.
+  calls.push([
+    "bible_check_quote",
+    {
+      pruefungen: geladeneUebersetzungen.map((translation) => ({
+        zitat: "und der Herr sprach zu ihm",
+        translation,
+        kandidaten: [
+          { book, chapter: s.chapter, verses: String(s.verse) },
+          { book, chapter: s.chapter, verses: String(s.verse + 1) },
+          { stelle: "Xyzbuch 1,1" },
+        ],
+      })),
     },
   ]);
 }

@@ -18,6 +18,9 @@
 import { buendel, fahre } from "../lib/buendel.ts";
 import { check, eq, has, hint, lacks, abschluss, type Json } from "../lib/zusicherungen.ts";
 import { MAX_STELLEN } from "../../src/handlers/lookup-many.ts";
+import { parseStellenangabe } from "../../src/stellen-parser.ts";
+import { BUCH_KUERZEL_LISTE } from "../../src/werkzeug-helfer.ts";
+import { stmtAlias } from "../../src/db.ts";
 
 type Eintrag = Record<string, unknown>;
 const eintraege = (j: Json | null): Eintrag[] => (j?.stellen ?? []) as Eintrag[];
@@ -81,6 +84,40 @@ export const lookupManyBuendel = buendel({
     vielApparat: ["bible_lookup_many", {
       translation: "SLT",
       stellen: [{ book: "Joh", chapter: 3, verses: "16" }, { book: "Joh", chapter: 3, verses: "17" }],
+    }],
+    // Das Feld `stelle`: jede angenommene Form und jede Abweisung, je ein
+    // Eintrag. Die Nummern stehen unten in den Zusicherungen.
+    vielStelle: ["bible_lookup_many", {
+      translation: "LUT",
+      stellen: [
+        { stelle: "Joh 3,16" }, //  1 wie das Objekt
+        { stelle: "Röm 8,28.31" }, //  2 Punkt = und
+        { stelle: "Jud 3" }, //  3 einkapitelig: Zahl allein ist der Vers
+        { stelle: "1Mose 1,1" }, //  4 Ziffer ohne Punkt und Leerzeichen
+        { stelle: "Joh 3,16a" }, //  5 Teilvers
+        { stelle: "Joh 3,16f" }, //  6 f = und der folgende
+        { stelle: "Jo 3,16" }, //  7 kein Alias: kein Josua über die unscharfe Suche
+        { stelle: "Joh 3,16ff" }, //  8 ff: offen, wie weit
+        { stelle: "Joh 3.16" }, //  9 Punkt statt Komma
+        { stelle: "2. Mose 13,1-15,2" }, // 10 über die Kapitelgrenze
+        { stelle: "Ps 23-24" }, // 11 Kapitelspanne
+        { stelle: "Joh 3,16; Röm 8,28" }, // 12 zwei Angaben
+        { stelle: "Joh 3", verses: "16" }, // 13 stelle und verses zugleich
+        { stelle: 42 }, // 14 keine Zeichenkette
+        { stelle: "Joh 3,16", translation: "ELB" }, // 15 Ausgabe des Eintrags
+        { stelle: "Ps 23" }, // 16 ganzes Kapitel
+        { stelle: "Joh 3,16–18" }, // 17 Halbgeviertstrich
+        { stelle: "Joh 21,25f" }, // 18 f am Kapitelende
+      ],
+    }],
+    // Dieselben Stellen als Objekt: Das Ergebnis muss gleich sein.
+    vielStelleObjekt: ["bible_lookup_many", {
+      translation: "LUT",
+      stellen: [
+        { book: "Joh", chapter: 3, verses: "16" },
+        { book: "Röm", chapter: 8, verses: "28,31" },
+        { book: "Jud", chapter: 1, verses: "3" },
+      ],
     }],
   },
   pruefe({ res }) {
@@ -161,7 +198,7 @@ export const lookupManyBuendel = buendel({
     // --- Abweisungen ---
     eq("alle gescheitert: isError", res.vielAlleFehler.isError, true);
     has("alle gescheitert: nennt die Zahl", res.vielAlleFehler.text, "Keine der 2 Stellen ließ sich nachschlagen.");
-    has("alle gescheitert: nennt jeden Grund mit Nummer", res.vielAlleFehler.text, "(2) Error: 'book' is required in every entry");
+    has("alle gescheitert: nennt jeden Grund mit Nummer", res.vielAlleFehler.text, "(2) Error: every entry needs 'book' and 'chapter'");
     for (const [name, r] of [
       ["ohne stellen", res.vielOhneStellen],
       ["leere Liste", res.vielLeereListe],
@@ -170,7 +207,8 @@ export const lookupManyBuendel = buendel({
       eq(
         `${name}: Meldung nennt die Form`,
         r.text,
-        `Error: 'stellen' is required: an array of 1 to ${MAX_STELLEN} passages, each { book, chapter, verses?, translation? }`
+        `Error: 'stellen' is required: an array of 1 to ${MAX_STELLEN} passages, each ` +
+          "{ book, chapter, verses?, translation? } or { stelle, translation? }"
       );
     }
     eq("zu viele: isError", res.vielZuViele.isError, true);
@@ -184,9 +222,52 @@ export const lookupManyBuendel = buendel({
     eq(
       "kein Objekt: Eintragsfehler nennt die Form",
       o[0]?.fehler,
-      "Error: each entry in 'stellen' must be an object { book, chapter, verses?, translation? }"
+      "Error: each entry in 'stellen' must be an object { book, chapter, verses?, translation? } " +
+        "or { stelle, translation? }, not a bare string"
     );
     eq("verse im Eintrag: der eine Vers", o[1]?.reference, "Johannes 3,16");
+
+    // --- das Feld `stelle` ---
+    const s = eintraege(res.vielStelle.json);
+    const so = eintraege(res.vielStelleObjekt.json);
+    eq("stelle: der Abruf bleibt ein Erfolg", res.vielStelle.isError, false);
+    eq("stelle: wie das Objekt (Text)", s[0]?.text, so[0]?.text);
+    eq("stelle: wie das Objekt (reference)", s[0]?.reference, so[0]?.reference);
+    eq("stelle: Punkt = und", s[1]?.reference, so[1]?.reference);
+    eq("stelle: einkapitelig, Zahl allein ist der Vers", s[2]?.reference, so[2]?.reference);
+    eq("stelle: 1Mose ohne Punkt und Leerzeichen", s[3]?.kurzref, "1Mo 1,1");
+    eq("stelle: Teilvers als ganzer Vers", s[4]?.kurzref, "Joh 3,16");
+    eq("stelle: f = und der folgende", s[5]?.kurzref, "Joh 3,16-17");
+    has("stelle: Jo ist kein Buch, auch nicht Josua", String(s[6]?.fehler ?? ""), "\"Jo\" ist kein Buch dieser Bibel-Datenbank");
+    has("stelle: ff abgewiesen", String(s[7]?.fehler ?? ""), "does not accept \"ff\"");
+    has("stelle: Punkt statt Komma abgewiesen", String(s[8]?.fehler ?? ""), "a dot directly after the chapter is ambiguous");
+    has("stelle: Kapitelgrenze abgewiesen", String(s[9]?.fehler ?? ""), "must stay within one chapter");
+    has("stelle: Kapitelspanne abgewiesen", String(s[10]?.fehler ?? ""), "not a range of chapters");
+    has("stelle: zwei Angaben abgewiesen", String(s[11]?.fehler ?? ""), "holds exactly one reference");
+    has("stelle: mit verses zugleich abgewiesen", String(s[12]?.fehler ?? ""), "either 'stelle' or 'book'/'chapter'/'verses', not both");
+    has("stelle: keine Zeichenkette", String(s[13]?.fehler ?? ""), "'stelle' must be a string");
+    eq("stelle: Ausgabe des Eintrags geht vor", s[14]?.translation, "Elberfelder 1871");
+    eq("stelle: ganzes Kapitel", s[15]?.reference, "Psalter 23,1-6");
+    eq("stelle: Halbgeviertstrich als Bis-Strich", s[16]?.kurzref, "Joh 3,16-18");
+    eq("stelle: f am Kapitelende nennt nur den vorhandenen Vers", s[17]?.kurzref, "Joh 21,25");
+    eq("stelle: Anfrage gibt die Zeichenkette wieder", s[6]?.anfrage, "Jo 3,16");
+    const sh = hint(res.vielStelle.json);
+    has("stelle: Teilvers-Satz nennt den Eintrag", sh, "Zu Eintrag 5: Ein Teilvers in 'stelle' wurde als ganzer Vers gelesen");
+    has("stelle: einkapitelig-Satz nennt den Eintrag", sh, "Zu Eintrag 3: Bei einem Buch mit nur einem Kapitel");
+
+    // Alle 66 Kurzformen, je in den vier Schreibungen einer führenden Ziffer.
+    // Im Prozess gegen den Parser statt in 264 Aufrufen; derselbe Weg wie die
+    // Kurzformenprüfung im Bündel `lookup`.
+    const verfehlt: string[] = [];
+    for (const [id, kurz] of BUCH_KUERZEL_LISTE) {
+      const m = /^([1-5])(.+)$/.exec(kurz);
+      const formen = m ? [`${m[1]}${m[2]}`, `${m[1]} ${m[2]}`, `${m[1]}.${m[2]}`, `${m[1]}. ${m[2]}`] : [kurz, `${kurz}.`];
+      for (const f of formen) {
+        const p = parseStellenangabe(`${f} 1,1`);
+        if ("error" in p || stmtAlias.get(p.book)?.book_id !== id) verfehlt.push(f);
+      }
+    }
+    eq("stelle: alle 66 Kurzformen in allen Schreibungen", verfehlt.join(", "), "");
 
     // --- Apparat je Eintrag ---
     // Nur mit der Ausgabe, die einen Apparat führt; ohne sie scheitern beide

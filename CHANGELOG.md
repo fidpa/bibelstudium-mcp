@@ -6,6 +6,35 @@ dokumentiert.
 Das Format orientiert sich an [Keep a Changelog](https://keepachangelog.com/de/1.1.0/),
 und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
+## [0.7.2] - 2026-12-05: Zitate Wort für Wort gegen den Wortlaut prüfen
+
+### Hinzugefügt
+
+- **`bible_check_quote`**: bis zu 30 Zitate je Abruf, je Zitat bis zu fünf
+  mögliche Stellen, geprüft bis zur ersten, die passt. Je Zitat ein Urteil
+  (`woertlich`, `angepasst`, `abweichend`) und die Abweichungen Wort für Wort:
+  ausgelassen, eingefügt, ersetzt, Endung, Artikel, übergangene Klammer. In
+  Ausgaben mit Wortlaut-Grenze zählt jeder geprüfte Vers auf die Grenze; was
+  nicht mehr hineinpasst, kommt mit `ohne_pruefung` und ohne Urteil zurück.
+- **Feld `stelle` in `bible_lookup_many`**: die Stelle als deutsche Angabe in
+  einer Zeichenkette („Röm 8,28.31", „Jud 3"). Mehrdeutiges wie „ff" oder eine
+  Angabe über die Kapitelgrenze wird abgewiesen.
+
+### Geändert
+
+- Die Meldungen von `bible_lookup_many` zu einem Eintrag ohne Buch und zu einer
+  fehlenden Liste nennen das Feld `stelle`.
+
+### Sicherheit
+
+- `cross-spawn` von 7.0.6 auf 7.1.2 (GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh,
+  GHSA-w3gc-668g-rf8f), vom SDK mitgezogen; im Server-Binary läuft es nicht mit.
+
+### Geändert (Dokumentation)
+
+- Changelog und `docs/ENTSCHEIDUNGEN.md` nennen bei früheren Messungen Anteile
+  statt absoluter Zahlen.
+
 ## [0.7.1] - 2026-11-24: Der Registry-Schlüssel steht nicht mehr in der Befehlszeile
 
 ### Geändert (Infrastruktur)
@@ -31,8 +60,8 @@ und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 - **`bible_lookup_many`**: bis zu 30 Stellen je Abruf, jede mit eigener
   Übersetzung. Ein Fehlgriff betrifft nur seinen Eintrag (`fehler`). Die
   Wortlaut-Grenze einer Ausgabe gilt über den ganzen Abruf; was nicht mehr
-  hineinpasst, kommt mit `ohne_wortlaut` zurück. An 951 aufgezeichneten
-  Einzelabrufen nachgestellt: 258 Abrufe, 29 % weniger Antwortzeichen.
+  hineinpasst, kommt mit `ohne_wortlaut` zurück. An einer Stichprobe echter
+  Abrufe nachgestellt: gut ein Viertel der Abrufe, 29 % weniger Antwortzeichen.
 - **`bible_compare_chapter`**: welche Verse eines NT-Kapitels zwischen den
   griechischen Editionen abweichen, mit der Zahl je Editionspaar und einer
   Marke, wo der Apparat eine Bedeutungsvariante notiert.
@@ -707,7 +736,7 @@ formuliert.
 - **Die Schlachter 2000 ist dokumentiert.** `README.md` und
   `THIRD_PARTY_LICENSES.md` nennen die Ausgabe, ihre Namensnennung
   (© 2000 Genfer Bibelgesellschaft) und die Grenze, die sie von den übrigen vier
-  trennt: Das Abkommen deckt **allein den gehosteten Dienst**. Weder das
+  trennt: Es gibt sie **allein über den gehosteten Dienst**. Weder das
   MCPB-Bundle noch eine selbst aufgebaute Datenbank führen sie, denn
   `bible_setup` fragt sie nirgends ab und ihre Quelldateien sind nicht Teil
   dieses Repositories. Die Schlachter **1951** ist davon unberührt: CC BY 4.0,
@@ -930,7 +959,7 @@ formuliert.
 
 - **`GET /mcp` antwortet mit 405 statt 200** und trägt `Allow: POST, OPTIONS`. Die 200 mit leerem Rumpf war keine der beiden Antworten, die die Spezifikation an dieser Stelle zulässt, und der SDK-Client konnte sie nur als eröffneten Strom lesen: Er übergab an den Stream-Handler, der Rumpf endete sofort, und die Wiederverbindung lief mit ihrem Grundwert von 1000 ms endlos weiter. `maxRetries: 2` griff nicht, weil der Zähler gescheiterten Verbindungen gilt und eine 200 als geglückt zählt.
 
-  Gemessen am laufenden Endpunkt: 41 430 GET gegen 389 POST binnen 24 Stunden, 0,93 Anfragen je Sekunde durchgehend, rund 40 000 Anfragen am Tag ohne jede Nutzlast. Die mittlere Antwort war mit 797 Byte kleiner als ein einzelner Vers, es wurde also nichts abgerufen.
+  Die Schleife erzeugte ein Vielfaches der echten Anfragen, jede ohne Nutzlast.
 
   **Für Clients ändert sich nichts an den Werkzeugen.** Der GET-Kanal ist laut Spezifikation eine Kann-Bestimmung; dieser Server sendet ohnehin keine server-initiierten Nachrichten, und der SDK-Client behandelt 405 ausdrücklich als erwarteten Fall und arbeitet mit POST weiter. Betroffen ist allein der HTTP-Modus, stdio ist unberührt.
 

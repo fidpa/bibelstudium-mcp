@@ -61,14 +61,19 @@ export const uebergreifendBuendel = buendel({
     // JSON-RPC-Fehler: `isError` braucht ein Werkzeug, das es trägt, und hier
     // gibt es keines.
     unbekanntesWerkzeug: ["bible_nichtvorhanden", {}],
-    // Die Nennungspflicht gilt an drei Werkzeugen zugleich, weil alle drei
-    // Wortlaut ausgeben, und sie hängt an der Ausgabe, nicht am Werkzeug. Ein
+    // Die Nennungspflicht gilt an vier Werkzeugen zugleich, weil alle vier
+    // Wortlaut ausgeben oder bestätigen, und sie hängt an der Ausgabe, nicht am
+    // Werkzeug. Ein
     // Aufruf je Werkzeug mit einer nennungspflichtigen Ausgabe, dazu die
     // Gegenprobe mit einer gemeinfreien: Ein Satz, der überall stünde, wäre
     // dasselbe Rauschen wie einer, der nirgends steht.
     nennungLookup: ["bible_lookup", { book: "Joh", chapter: 3, verses: "16", translation: "SLT" }],
     nennungSuche: ["bible_search", { query: "Gnade", translation: "SCH", limit: 3 }],
     nennungXref: ["bible_crossrefs", { book: "Joh", chapter: 3, verse: 16, limit: 3, translation: "SLT" }],
+    nennungZitat: ["bible_check_quote", {
+      translation: "SCH",
+      pruefungen: [{ zitat: "also hat Gott die Welt geliebt", kandidaten: [{ stelle: "Joh 3,16" }] }],
+    }],
     nennungFrei: ["bible_lookup", { book: "Joh", chapter: 3, verses: "16", translation: "LUT" }],
     // `bible_lookup` nennt sein Argument `verses`, die drei Einzelvers-Werkzeuge
     // nennen es `verse`. Wer beide nacheinander benutzt, verwechselt sie (zwei
@@ -88,9 +93,9 @@ export const uebergreifendBuendel = buendel({
   },
   pruefe({ res }, ctx) {
     const { unbekanntesWerkzeug } = res;
-    const { nennungLookup, nennungSuche, nennungXref, nennungFrei } = res;
+    const { nennungLookup, nennungSuche, nennungXref, nennungZitat, nennungFrei } = res;
 
-    eq("neun Werkzeuge gelistet", ctx.tools.length, 9);
+    eq("zehn Werkzeuge gelistet", ctx.tools.length, 10);
     for (const t of ctx.tools) {
       const a = t.annotations as Json | undefined;
       eq(`${String(t.name)}: readOnlyHint`, a?.readOnlyHint, true);
@@ -99,7 +104,7 @@ export const uebergreifendBuendel = buendel({
     }
 
     // bible_setup steht hier nicht in der Liste (die Datenbank existiert), also
-    // müssen alle neun gelisteten Werkzeuge eines deklarieren.
+    // müssen alle zehn gelisteten Werkzeuge eines deklarieren.
     for (const t of ctx.tools) {
       check(`${String(t.name)}: outputSchema deklariert`, isRecord(t.outputSchema));
     }
@@ -113,6 +118,7 @@ export const uebergreifendBuendel = buendel({
       ["bible_lookup", nennungLookup],
       ["bible_search", nennungSuche],
       ["bible_crossrefs", nennungXref],
+      ["bible_check_quote", nennungZitat],
     ] as const) {
       const hinweis = String(r.json?.hinweis ?? "");
       check(

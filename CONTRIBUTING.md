@@ -39,7 +39,9 @@ läuft ausschließlich beim Datenaufbau.
 | `src/server.ts` | MCP-Server: Ausgabeschemata, Werkzeugliste, drei Prompts, vier Ressourcen und drei URI-Vorlagen, Verteilung der Anfragen, `bible_setup`, Start |
 | `src/transport.ts` | Der HTTP-Transport: CORS, Herkunftsprüfung, `/health`, Methodenweiche, Protokoll-Telemetrie und der eigene Metrik-Port. Weiß von den Werkzeugen nichts; `createServer` wird hereingereicht |
 | `src/metriken.ts` | Aufrufzähler nach Werkzeug, Prompt und Ressourcenart samt Ausgang, das Prometheus-Textformat und die Schlussbilanz beim Beenden |
-| `src/handlers/*.ts` | Ein Werkzeug je Datei: `lookup`, `lookup-many`, `original`, `crossrefs`, `concordance`, `search`, `compare`, `compare-chapter` |
+| `src/handlers/*.ts` | Ein Werkzeug je Datei: `lookup`, `lookup-many`, `check-quote`, `original`, `crossrefs`, `concordance`, `search`, `compare`, `compare-chapter` |
+| `src/stellen-parser.ts` | Eine deutsche Stellenangabe als Zeichenkette („Röm 8,28-30", „Jud 3") in Buch, Kapitel und Verse zerlegen; das Buch nur über exakte Aliase |
+| `src/zitat-abgleich.ts` | Ein Zitat Wort für Wort gegen den Wortlaut einer Stelle halten: Ausrichtung, Arten der Abweichung, Urteil. Zustandsfrei |
 | `src/werkzeug-helfer.ts` | Was mehrere Werkzeuge teilen: Ergebnisformen, Buchauflösung samt Grenzen und Meldungen, Versnutzlast, Testament-Routing des Grundtextes |
 | `src/db.ts` | Datenbankverbindung, Bestandsprüfung und alle vorbereiteten Abfragen |
 | `src/editions.ts` | Die vier Grundtext-Editionen: Namen, Lesehinweise, Lizenzen, Auflösung des Texttyps |
@@ -84,7 +86,7 @@ bun run test:schemas   # jede Antwort gegen ihr deklariertes outputSchema
 
 `test:http` läuft überall, auch in der CI. Die beiden anderen brauchen eine gebaute Datenbank (`bun run setup`); ohne sie brechen sie ab, und das ist kein Fehler des Codes.
 
-`bun run test` fährt 17 Bündel aus 15 Dateien: eines je Werkzeug, dazu die Fälle, die zu keinem gehören. Jedes Bündel ist auch einzeln lauffähig, was beim Suchen hilft:
+`bun run test` fährt 18 Bündel aus 16 Dateien: eines je Werkzeug, dazu die Fälle, die zu keinem gehören. Jedes Bündel ist auch einzeln lauffähig, was beim Suchen hilft:
 
 ```bash
 bun run tests/golden/lookup.ts
