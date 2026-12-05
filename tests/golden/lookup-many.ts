@@ -19,8 +19,8 @@ import { buendel, fahre } from "../lib/buendel.ts";
 import { check, eq, has, hint, lacks, abschluss, type Json } from "../lib/zusicherungen.ts";
 import { MAX_STELLEN } from "../../src/handlers/lookup-many.ts";
 import { parseStellenangabe } from "../../src/stellen-parser.ts";
-import { BUCH_KUERZEL_LISTE } from "../../src/werkzeug-helfer.ts";
-import { stmtAlias } from "../../src/db.ts";
+import { BUCH_KUERZEL_LISTE, resolveBook } from "../../src/werkzeug-helfer.ts";
+import { stmtAlias, stmtBooks } from "../../src/db.ts";
 
 type Eintrag = Record<string, unknown>;
 const eintraege = (j: Json | null): Eintrag[] => (j?.stellen ?? []) as Eintrag[];
@@ -268,6 +268,17 @@ export const lookupManyBuendel = buendel({
       }
     }
     eq("stelle: alle 66 Kurzformen in allen Schreibungen", verfehlt.join(", "), "");
+
+    // Die vollen Buchnamen, wie jede Antwort sie in `book` zurückgibt. Zwei
+    // davon („Psalter", „Zephania") führt die Aliastabelle nicht; bis 0.7.2
+    // wies der Parser sie ab. Geprüft über `resolveBook`, denn dorthin geht die
+    // getroffene Schreibung weiter.
+    const nameVerfehlt: string[] = [];
+    for (const { book_id, name } of stmtBooks.all()) {
+      const p = parseStellenangabe(`${name} 1,1`);
+      if ("error" in p || resolveBook(p.book) !== book_id) nameVerfehlt.push(name);
+    }
+    eq("stelle: alle 66 vollen Buchnamen", nameVerfehlt.join(", "), "");
 
     // --- Apparat je Eintrag ---
     // Nur mit der Ausgabe, die einen Apparat führt; ohne sie scheitern beide

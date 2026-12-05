@@ -210,6 +210,10 @@ for (const s of sample) {
     },
   ]);
 }
+// Die Verszählung an allen 66 Büchern statt an der Stichprobe: Je Buch ein
+// Aufruf, und erst die ganze Breite trifft jede Lage (fehlendes Kapitel, Lücke,
+// einkapiteliges Buch) mindestens einmal.
+for (const book of books.values()) calls.push(["bible_versification", { book }]);
 for (const [translation, refs] of eigeneStichprobe) {
   for (const s of refs) {
     const book = books.get(s.book_id)!;

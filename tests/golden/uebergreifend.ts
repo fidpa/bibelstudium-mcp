@@ -95,7 +95,7 @@ export const uebergreifendBuendel = buendel({
     const { unbekanntesWerkzeug } = res;
     const { nennungLookup, nennungSuche, nennungXref, nennungZitat, nennungFrei } = res;
 
-    eq("zehn Werkzeuge gelistet", ctx.tools.length, 10);
+    eq("elf Werkzeuge gelistet", ctx.tools.length, 11);
     for (const t of ctx.tools) {
       const a = t.annotations as Json | undefined;
       eq(`${String(t.name)}: readOnlyHint`, a?.readOnlyHint, true);
@@ -104,7 +104,7 @@ export const uebergreifendBuendel = buendel({
     }
 
     // bible_setup steht hier nicht in der Liste (die Datenbank existiert), also
-    // müssen alle zehn gelisteten Werkzeuge eines deklarieren.
+    // müssen alle elf gelisteten Werkzeuge eines deklarieren.
     for (const t of ctx.tools) {
       check(`${String(t.name)}: outputSchema deklariert`, isRecord(t.outputSchema));
     }

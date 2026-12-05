@@ -120,5 +120,6 @@ JSON-RPC-Zeilen lassen sich direkt in den Server leiten:
 - „Steht in Epheser 2,8 Singular oder Plural?" (`bible_original`)
 - „Schlag mir Johannes 3,16, Römer 8,28 und Psalm 23,1 nach" (`bible_lookup_many`, ein Abruf)
 - „Stimmen die Bibelzitate in diesem Absatz mit der Elberfelder überein?" (`bible_check_quote`, je Zitat die Stellen aus dem Satz als Kandidaten)
+- „Zählen Luther und Menge den Propheten Joel gleich?" (`bible_versification`)
 - „Zeig mir Kolosser 1,15-18 im Grundtext" (`bible_original` mit `verses`)
 - „In welchen Versen von Kolosser 2 weichen die griechischen Editionen ab?" (`bible_compare_chapter`)

@@ -6,6 +6,22 @@ dokumentiert.
 Das Format orientiert sich an [Keep a Changelog](https://keepachangelog.com/de/1.1.0/),
 und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
+## [0.7.3] - 2026-12-05: Die Verszählung eines Buchs über alle Übersetzungen
+
+### Hinzugefügt
+
+- **`bible_versification`**: für ein Buch je Kapitel die höchste Versnummer je
+  Übersetzung, fehlende Versnummern (`luecken`), Übersetzungen ohne das Kapitel
+  (`fehlt_in`, etwa Joel 4 und Maleachi 4) und ob das Kapitel oder das folgende
+  abweicht. Über alle 66 Bücher weichen 142 von 1190 Kapiteln ab. Gezählt wird
+  nach der Datenquelle; eine Zuordnung von Vers zu Vers gibt es nicht.
+
+### Behoben
+
+- Das Feld `stelle` in `bible_lookup_many` und `bible_check_quote` nimmt die
+  Buchnamen „Psalter" und „Zephania" an, die jede Antwort in `book` zurückgibt;
+  bisher wies es sie als unbekanntes Buch ab.
+
 ## [0.7.2] - 2026-12-05: Zitate Wort für Wort gegen den Wortlaut prüfen
 
 ### Hinzugefügt

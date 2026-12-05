@@ -74,6 +74,7 @@ export const WERKZEUG_NAMEN = [
   "bible_lookup",
   "bible_lookup_many",
   "bible_check_quote",
+  "bible_versification",
   "bible_original",
   "bible_crossrefs",
   "bible_concordance",

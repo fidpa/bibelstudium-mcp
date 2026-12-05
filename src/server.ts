@@ -3,8 +3,8 @@
  * Bibelstudium-MCP-Server: wortgetreue Bibelarbeit über eine lokale
  * SQLite-Datenbank.
  *
- * Zehn Lesewerkzeuge (wortgetreue deutsche Verse einzeln und im Mehrfachabruf,
- * Zitatprüfung, Morphologie des Grundtextes, Konkordanz, Querverweise,
+ * Elf Lesewerkzeuge (wortgetreue deutsche Verse einzeln und im Mehrfachabruf,
+ * Zitatprüfung, Verszählung je Buch, Morphologie des Grundtextes, Konkordanz, Querverweise,
  * Volltextsuche, Editionsvergleich je Vers und je Kapitel, Serverauskunft), dazu `bible_setup`
  * nur über stdio, drei geführte Prompts sowie Ressourcen samt URI-Vorlagen.
  * Deutsche Ausgabefelder, englische Werkzeugnamen.
@@ -128,6 +128,7 @@ import { XREF_LIMIT, handleCrossrefs } from "./handlers/crossrefs.ts";
 import { handleLookup } from "./handlers/lookup.ts";
 import { MAX_STELLEN, handleLookupMany } from "./handlers/lookup-many.ts";
 import { MAX_KANDIDATEN, MAX_ZITAT_LENGTH, handleCheckQuote } from "./handlers/check-quote.ts";
+import { handleVersification } from "./handlers/versification.ts";
 import { handleOriginal } from "./handlers/original.ts";
 import { SEARCH_LIMIT, handleSearch } from "./handlers/search.ts";
 
@@ -475,6 +476,53 @@ const CHECK_QUOTE_OUTPUT = {
     quellen: QUELLEN_SCHEMA,
   },
   required: ["pruefungen", "angefragt", "geprueft", "ohne_pruefung", "fehlgeschlagen", "quellen"],
+};
+
+/** Die Antwort von `bible_versification`. Je Kapitel bedingt: `luecken` (nur
+ *  wenn einer Ausgabe Versnummern fehlen), `fehlt_in` (nur wenn eine Ausgabe
+ *  das Kapitel nicht führt) und `folgekapitel_abweichend` (an jedem Kapitel
+ *  außer dem letzten). Keine `quellen`: Die Antwort gibt keinen Wortlaut aus. */
+const VERSIFICATION_OUTPUT = {
+  type: "object" as const,
+  properties: {
+    book: { type: "string", description: "Book name as stored in the database." },
+    uebersetzungen: {
+      type: "array",
+      items: { type: "string" },
+      description: "Translations compared, in registry order.",
+    },
+    kapitel_anzahl: { type: "integer", description: "Chapters carried by at least one translation." },
+    kapitel_abweichend: {
+      type: "array",
+      items: { type: "integer" },
+      description: "Chapters whose verse count differs or that some translation lacks.",
+    },
+    kapitel: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          kapitel: { type: "integer" },
+          verse: {
+            type: "object",
+            additionalProperties: { type: "integer" },
+            description: "Highest verse number per translation that carries the chapter.",
+          },
+          luecken: {
+            type: "object",
+            additionalProperties: { type: "integer" },
+            description: "Verse numbers missing below the highest, per translation; only where any are missing.",
+          },
+          fehlt_in: { type: "array", items: { type: "string" } },
+          abweichend: { type: "boolean" },
+          folgekapitel_abweichend: { type: "boolean" },
+        },
+        required: ["kapitel", "verse", "abweichend"],
+      },
+    },
+    hinweis: { type: "string" },
+  },
+  required: ["book", "uebersetzungen", "kapitel_anzahl", "kapitel_abweichend", "kapitel", "hinweis"],
 };
 
 /** Bedingt: `woerter[].strong`, fehlt bei allen 137 554 SBLGNT-Wörtern und bei
@@ -1088,7 +1136,7 @@ const SERVER_INFO_OUTPUT = {
   ],
 };
 
-// Die zehn Lesewerkzeuge lesen nur: eine lokale SQLite-Datei, nur lesend
+// Die elf Lesewerkzeuge lesen nur: eine lokale SQLite-Datei, nur lesend
 // geöffnet, keine Schreibvorgänge, keine Nebenwirkungen, kein Netz. Beide
 // Vorgabewerte der Spezifikation sind hier falsch (readOnlyHint steht auf false,
 // openWorldHint auf true), deshalb stehen beide ausdrücklich da. destructiveHint
@@ -1365,6 +1413,28 @@ const handleListTools = async () => ({
         required: ["pruefungen"],
       },
       outputSchema: CHECK_QUOTE_OUTPUT,
+    },
+    // Als Werkzeug und nicht als Ressource: Eine Ressource hängt der Nutzer
+    // selbst an, ein Werkzeug wählt das Modell, wenn es die Zählung braucht.
+    // Abwägung in docs/ENTSCHEIDUNGEN.md.
+    {
+      name: "bible_versification",
+      annotations: READ_ONLY_LOCAL,
+      description:
+        "Show how the loaded German translations number one book, chapter by chapter: the " +
+        "highest verse number per translation, chapters a translation does not carry (e.g. " +
+        "Joel 4, Maleachi 4), missing verse numbers, and which chapters differ. Use it before " +
+        "quoting from a book in several translations, because the same reference can point to " +
+        "different text where they count differently. Counts follow the data source and may " +
+        "differ from a printed edition; it does not map verses between translations.",
+      inputSchema: {
+        type: "object" as const,
+        properties: {
+          book: { type: "string", description: 'Book name in German (e.g. "Joel", "Ps", "1. Mose")' },
+        },
+        required: ["book"],
+      },
+      outputSchema: VERSIFICATION_OUTPUT,
     },
     {
       name: "bible_original",
@@ -2631,6 +2701,9 @@ const dispatchCallTool = async (request: CallToolRequest): Promise<CallToolResul
   if (toolName === "bible_check_quote") {
     return handleCheckQuote(rawArgs);
   }
+  if (toolName === "bible_versification") {
+    return handleVersification(rawArgs as { book?: unknown });
+  }
   if (toolName !== "bible_lookup") {
     // InvalidParams, nicht InternalError: Das eigene Beispiel der Spezifikation
     // für diesen Fall lautet `{"code": -32602, "message": "Unknown tool: …"}`
@@ -2759,7 +2832,8 @@ function createServer(): Server {
         `For two or more passages use bible_lookup_many (one call) rather than several ` +
         `bible_lookup calls; to see which verses of an NT chapter differ between the Greek ` +
         `editions use bible_compare_chapter before bible_compare; to verify quoted wording ` +
-        `against the edition use bible_check_quote. ` +
+        `against the edition use bible_check_quote; to see how the translations number a ` +
+        `book's chapters and verses use bible_versification. ` +
         `When asked which server or MCP version is running, report this version.`,
     }
   );

@@ -67,9 +67,9 @@ export const EINKAPITELIG_HINWEIS =
 const EINKAPITELIGE = new Set(stmtBooks.all().filter((b) => b.chapters === 1).map((b) => b.book_id));
 
 export interface GeparsteStelle {
-  /** Der getroffene Alias. Er geht an `pruefeStelle`, dessen `resolveBook()`
-   *  einen exakten Alias zuerst findet; mit der Eingabe des Aufrufers fiele es
-   *  auf die unscharfe Suche zurück. */
+  /** Die getroffene Schreibung aus `findeBuch`. Sie geht an `pruefeStelle`,
+   *  dessen `resolveBook()` einen exakten Alias zuerst findet; mit der Eingabe
+   *  des Aufrufers fiele es auf die unscharfe Suche zurück. */
   readonly book: string;
   readonly chapter: number;
   /** In der Schreibweise von `verses`: "16", "16-18", "16,18"; leer heißt Kapitel. */
@@ -104,10 +104,23 @@ export function eintragZuStelle(eintrag: {
   return parseStellenangabe(eintrag.stelle);
 }
 
-/** Den Buchteil gegen die Aliase halten, in den vier Schreibungen einer
- *  führenden Ziffer: Die Tabelle führt „1.mose" und „1 mose", aber nicht
- *  „1mose", und „1th", aber nicht „1. th" (gemessen 05.12.2026). */
-function findeAlias(buch: string): string | null {
+// Die Buchnamen der Tabelle `books`, klein geschrieben. Zwei davon führt die
+// Tabelle `aliases` nicht, „Psalter" und „Zephania" (gemessen 05.12.2026); ohne
+// diesen Rückgriff wiese der Parser genau den Namen ab, den jede Antwort in
+// `book` zurückgibt.
+const BUCHNAMEN = new Map(stmtBooks.all().map((b) => [b.name.toLowerCase(), b.book_id]));
+
+/**
+ * Den Buchteil exakt auflösen: gegen die Aliase in den vier Schreibungen einer
+ * führenden Ziffer, dann gegen die vollen Buchnamen. Die Tabelle führt
+ * „1.mose" und „1 mose", aber nicht „1mose", und „1th", aber nicht „1. th"
+ * (gemessen 05.12.2026). Nie unscharf, aus dem Grund im Dateikopf.
+ *
+ * `name` ist die getroffene Schreibung. Sie geht an `resolveBook()`, das einen
+ * Alias zuerst findet und einen vollen Namen über seine Namenssuche, die bei
+ * einem vollständigen Namen nur dieses eine Buch trifft.
+ */
+export function findeBuch(buch: string): { name: string; bookId: number } | null {
   const klein = buch.toLowerCase().replace(/\s+/g, " ").trim();
   const ohnePunkt = klein.replace(/\.$/, "");
   const kandidaten = [klein, ohnePunkt];
@@ -117,7 +130,12 @@ function findeAlias(buch: string): string | null {
     kandidaten.push(`${n}${rest}`, `${n} ${rest}`, `${n}.${rest}`, `${n}. ${rest}`);
   }
   for (const k of kandidaten) {
-    if (stmtAlias.get(k)) return k;
+    const treffer = stmtAlias.get(k);
+    if (treffer) return { name: k, bookId: treffer.book_id };
+  }
+  for (const k of kandidaten) {
+    const bookId = BUCHNAMEN.get(k);
+    if (bookId !== undefined) return { name: k, bookId };
   }
   return null;
 }
@@ -165,9 +183,9 @@ export function parseStellenangabe(roh: unknown): GeparsteStelle | { error: stri
   if (!m || !/[A-Za-zÄÖÜäöüß]/.test(m[1]!)) return { error: stelleOhneBuch, klasse: "eingabe" };
   const buchRoh = m[1]!.trim();
   const rest = (m[2] ?? "").trim();
-  const alias = findeAlias(buchRoh);
-  if (alias === null) return { error: bookNotFoundMessage(buchRoh.replace(/\.$/, "")), klasse: "buch" };
-  const bookId = stmtAlias.get(alias)!.book_id; // in findeAlias gerade getroffen
+  const buch = findeBuch(buchRoh);
+  if (buch === null) return { error: bookNotFoundMessage(buchRoh.replace(/\.$/, "")), klasse: "buch" };
+  const { name: alias, bookId } = buch;
   const einkapitelig = EINKAPITELIGE.has(bookId);
 
   if (rest === "") {

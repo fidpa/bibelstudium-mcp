@@ -2087,3 +2087,49 @@ die Kapitelgrenze, mehrere Angaben in einer Zeichenkette.
   namentlich, und die Zählung der Datenquelle müsste ihr erst zugeordnet werden.
   Die Prämisse „eine geprüfte Tabelle liegt nicht vor" in den beiden Abschnitten
   zur Verszählung oben gilt damit nur noch eingeschränkt; offen, nicht verworfen.
+
+## Die Verszählung eines Buchs ist ein eigenes Werkzeug
+
+*Gemessen 05.12.2026.*
+
+`bible_lookup` nennt die Kapitellänge je Ausgabe, aber nur für das eine Kapitel
+eines Abrufs. Wer vor dem Zitieren wissen will, wo ein Buch verschieden gezählt
+wird, musste es Kapitel für Kapitel abfragen. `bible_versification` antwortet
+für ein ganzes Buch: je Kapitel die höchste Versnummer je Ausgabe, fehlende
+Versnummern (`luecken`), Ausgaben ohne das Kapitel (`fehlt_in`) und ob das
+Kapitel oder das folgende abweicht.
+
+Über alle 66 Bücher: 1190 Kapitel, davon 142 abweichend, 54 mit abweichendem
+Folgekapitel, 5 mit Lücken (Lukas 17,36 fehlt in Elberfelder und Menge), 2, die
+eine Ausgabe nicht führt (Joel 4, Maleachi 4). Die längste Antwort, die
+Psalmen, misst 33 709 Zeichen.
+
+**Ein fehlendes Kapitel gilt als abweichend.** In Maleachi 4 zählen die drei
+Ausgaben, die es führen, gleich; abweichend ist es trotzdem, weil dieselbe
+Angabe in den beiden anderen ins Leere geht. Eine fehlende Ausgabe steht nie als
+0 Verse da, sondern nur in `fehlt_in`.
+
+**Die Marke für das Folgekapitel.** Hiob 39 zählt in allen Ausgaben 30 Verse,
+Hiob 40 nicht (Elberfelder 24, Menge 32). Gleiche Verszahl belegt also nicht,
+dass dort derselbe Text unter denselben Nummern steht, wenn die Grenze danach
+wandert. `folgekapitel_abweichend` sagt das an dem Kapitel, das selbst
+unauffällig ist.
+
+**Gezählt wird, was die Datenquelle führt.** Elberfelder, Luther und Schlachter
+1951 kommen von bolls.life und zählen dort teils anders als der deutsche Druck:
+Psalm 3 hat 8 Verse statt 9, Joel 3 Kapitel statt 4. Der `hinweis` jeder Antwort
+sagt das.
+
+**Das Buch wird exakt aufgelöst**, wie im Feld `stelle`: über die Aliase, dann
+über die vollen Buchnamen, nie unscharf. Eine Zählauskunft über das falsche Buch
+sähe richtig aus.
+
+**Verworfen:**
+
+- *Eine Ressource statt eines Werkzeugs.* Eine Ressource hängt der Nutzer selbst
+  an; ein Modell, das vor dem Zitieren die Zählung braucht, erreicht sie nur als
+  Werkzeug. Der Preis: `tools/list` wächst um einen Eintrag.
+- *Wortzahlen je Kapitel als Umfangssignal.* Sie sollten verschobene von gleich
+  gezählten Kapiteln trennen, tun es aber nicht: Das Verhältnis zweier Ausgaben
+  lag in Hiob 39 (verschoben) und Hiob 24 (nicht verschoben) gleich.
+- *Eine Vers-auf-Vers-Abbildung.* Aus dem Grund im vorigen Abschnitt.

@@ -211,6 +211,21 @@ export function kapitelLaengen(
   return out;
 }
 
+/**
+ * Verszählung eines Buchs in einer Ausgabe, je Kapitel die höchste Versnummer
+ * und die Zahl der Zeilen, für `bible_versification`. Je Ausgabe ein Zugriff
+ * über den Primärschlüssel (`translation`, `book_id`); ohne `translation` liefe
+ * die Abfrage den ganzen Index durch, wie es `stmtKapitelLaenge` oben
+ * beschreibt. Ein Kapitel, das die Ausgabe nicht führt, fehlt im Ergebnis.
+ */
+export const stmtBuchZaehlung = db.prepare<
+  { chapter: number; n: number; anzahl: number },
+  [string, number]
+>(
+  "SELECT chapter, MAX(verse) AS n, COUNT(*) AS anzahl FROM verses " +
+    "WHERE translation = ? AND book_id = ? GROUP BY chapter ORDER BY chapter"
+);
+
 export const stmtBookName = db.prepare<{ name: string }, [number]>(
   "SELECT name FROM books WHERE book_id = ?"
 );

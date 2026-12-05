@@ -51,6 +51,10 @@
       "description": "Prüft Zitate Wort für Wort gegen den Wortlaut einer Übersetzung und nennt jede Abweichung: ausgelassene, eingefügte und ersetzte Wörter, geänderte Endungen und Artikel. Bei der Schlachter 1951 zählt jeder geprüfte Vers auf die Grenze von 20 Versen je Abruf."
     },
     {
+      "name": "bible_versification",
+      "description": "Zeigt je Kapitel eines Buchs, wie viele Verse jede Übersetzung zählt, welche Kapitel einer Übersetzung fehlen und wo die Zählung abweicht. Gezählt wird nach der Datenquelle; eine Zuordnung von Vers zu Vers gibt es nicht."
+    },
+    {
       "name": "bible_original",
       "description": "Grundtext Wort für Wort mit Grundform, Strong-Nummer und aufgelöster Morphologie, für einen Vers oder bis zu zehn Verse eines Kapitels."
     },
