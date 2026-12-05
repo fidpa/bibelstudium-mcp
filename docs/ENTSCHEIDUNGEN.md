@@ -2059,7 +2059,17 @@ liefert der mit den geringeren Kosten die Abweichungen.
   übergangene runde Gruppe ist eine Anpassung. Wörter in eckigen Klammern sind
   Ergänzungen der Übersetzer und gehören zum Wortlaut; eine übergangene eckige
   Gruppe ist eine Abweichung. Gruppen, die über eine Versgrenze laufen, werden
-  über die ganze Stelle markiert.
+  über die ganze Stelle markiert. Eine runde Gruppe kostet beim Übergehen als
+  Ganzes so viel wie ein Wort, gleich wie lang sie ist, und eine geschachtelte
+  Anmerkung („(O. … (d. h. …) …)“) zählt als eine Gruppe. Mit einem Preis je Wort
+  verlor jede Gruppe ab zehn Wörtern gegen ein ersetztes Wort am Zitatende, weil
+  hinter dem Zitat der Vers frei ist: Ein Zitat ohne die Anmerkung kam als
+  `abweichend` zurück, mit einem Wort der Anmerkung als Gegenstück. Das betraf
+  1212 von 9784 runden Gruppen der Elberfelder und 49 von 12 339 bei Menge
+  (gemessen 05.12.2026). Aus demselben Grund ist ein Wort in runden Klammern
+  kein Gegenstück für ein ersetztes Zitatwort; ein Zitatwort, das im Vers fehlt,
+  erscheint als `eingefuegt`. In Kauf genommen: Wer eine Anmerkung mitzitiert und
+  darin ein Wort ändert, bekommt `ausgelassen` und `eingefuegt` statt `ersetzt`.
 
 **Die Versnummern sind die der Datenquelle.** Luther, Elberfelder und Schlachter
 1951 zählen in dieser Datenbank die Psalmüberschrift in den ersten Vers ein

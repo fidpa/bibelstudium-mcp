@@ -35,7 +35,15 @@ export interface VersWort {
   readonly roh: string;
   readonly key: string;
   readonly fold: string;
+  /** Die innerste runde Gruppe. */
   readonly rund: number | null;
+  /**
+   * Die äußerste runde Gruppe und wie viele Wörter der Spanne sie umfasst.
+   * Die Elberfelder schachtelt ihre Anmerkungen („(O. … (d. h. …) …)“), und
+   * übergangen wird beim Zitieren die ganze Anmerkung, nicht ihr innerer Teil.
+   */
+  readonly rundAussen: number | null;
+  readonly rundGroesse: number;
   readonly eckig: number | null;
 }
 
@@ -101,7 +109,7 @@ function schluessel(wort: string): { key: string; fold: string } {
  * Gruppe begann vor der Spanne) zählt zurück bis zu deren Anfang.
  */
 export function versWoerter(verse: ReadonlyArray<{ text: string }>): VersWort[] {
-  const woerter: Array<{ roh: string; rund: number | null; eckig: number | null }> = [];
+  const woerter: Array<{ roh: string; rund: number | null; rundAussen: number | null; eckig: number | null }> = [];
   const offen: Record<"rund" | "eckig", number[]> = { rund: [], eckig: [] };
   let gruppe = 0;
   const schliesse = (art: "rund" | "eckig") => {
@@ -109,8 +117,13 @@ export function versWoerter(verse: ReadonlyArray<{ text: string }>): VersWort[] 
       offen[art].pop();
       return;
     }
+    // Die Gruppe begann vor der Spanne, also umschließt sie alles bisher
+    // Gelesene, auch eine schon geschlossene runde Gruppe darin.
     const id = ++gruppe;
-    for (const w of woerter) if (w[art] === null) w[art] = id;
+    for (const w of woerter) {
+      if (w[art] === null) w[art] = id;
+      if (art === "rund") w.rundAussen = id;
+    }
   };
   const text = verse.map((v) => v.text).join(" ");
   // Zeichenweise, weil eine Klammer mitten an einem Wort stehen kann.
@@ -125,14 +138,25 @@ export function versWoerter(verse: ReadonlyArray<{ text: string }>): VersWort[] 
       WORT_RE.lastIndex = i;
       const m = WORT_RE.exec(text);
       if (m && m.index === i) {
-        woerter.push({ roh: m[0], rund: offen.rund.at(-1) ?? null, eckig: offen.eckig.at(-1) ?? null });
+        woerter.push({
+          roh: m[0],
+          rund: offen.rund.at(-1) ?? null,
+          rundAussen: offen.rund[0] ?? null,
+          eckig: offen.eckig.at(-1) ?? null,
+        });
         i += m[0].length;
         continue;
       }
     }
     i += 1;
   }
-  return woerter.map((w) => ({ ...w, ...schluessel(w.roh) }));
+  const groesse = new Map<number, number>();
+  for (const w of woerter) if (w.rundAussen !== null) groesse.set(w.rundAussen, (groesse.get(w.rundAussen) ?? 0) + 1);
+  return woerter.map((w) => ({
+    ...w,
+    rundGroesse: w.rundAussen === null ? 0 : (groesse.get(w.rundAussen) ?? 0),
+    ...schluessel(w.roh),
+  }));
 }
 
 /** Das Zitat in Stücke zerlegt; Wörter in eckigen Klammern tragen `autor`. */
@@ -189,8 +213,22 @@ function endungGleich(a: string, b: string): boolean {
 // gesehen werden. Klammerwörter des Verses fallen am billigsten weg, damit eine
 // übergangene Gruppe als Gruppe erkannt wird; welche Art sie ist, entscheidet
 // danach die Einordnung, nicht der Preis.
+//
+// Eine runde Gruppe kostet als Ganzes K_FEHLT_RUND, jedes ihrer Wörter den
+// entsprechenden Bruchteil. Mit einem Preis je Wort verlor jede Gruppe ab zehn
+// Wörtern gegen ein ersetztes Wort am Zitatende, denn hinter dem Zitat ist der
+// Vers frei: „dem Willen Gottes gedient“ gegen Apg 13,36 bei der Elberfelder
+// richtete „gedient“ gegen das „O“ der 13 Wörter langen Anmerkung aus, statt
+// sie zu übergehen. Das betraf 1212 von 9784 runden Gruppen der Elberfelder
+// (längste 83 Wörter) und 49 von 12 339 bei Menge (gemessen 05.12.2026).
+//
+// Ein Wort in runden Klammern ist kein Gegenstück für ein ersetztes Zitatwort:
+// Der Ersatz kostet dort mehr als Einfügen plus Übergehen einer Gruppe aus
+// einem Wort (1,8 gegen 1,75). Sonst hieß es bei Jes 28,16 „ist“ statt „Eig“,
+// wo das Zitat ein Wort hinzufügt, das im Vers nicht steht.
 const K_ANGEPASST = 0.4;
 const K_ERSETZT = 1.5;
+const K_ERSETZT_RUND = 1.8;
 const K_EINGEFUEGT = 1.6;
 const K_AUTOR = 0.1;
 const K_FEHLT = 0.5;
@@ -202,7 +240,7 @@ function kostenErsetzen(q: ZitatWort, v: VersWort): number {
   if (q.key === v.key) return 0;
   if (ARTIKEL.has(q.key) && ARTIKEL.has(v.key)) return K_ANGEPASST;
   if (endungGleich(q.fold, v.fold) || (q.fold === v.fold && q.key !== v.key)) return K_ANGEPASST;
-  return K_ERSETZT;
+  return v.rundAussen !== null ? K_ERSETZT_RUND : K_ERSETZT;
 }
 // Ein eingefügter oder fehlender Artikel kostet wie eine Anpassung: Sonst
 // richtete sich „das ewige Leben" gegen „sondern ewiges Leben" aus, mit
@@ -210,7 +248,7 @@ function kostenErsetzen(q: ZitatWort, v: VersWort): number {
 // (beobachtet 05.12.2026 an der Elberfelder, Joh 3,16).
 const kostenEinfuegen = (q: ZitatWort) => (q.autor ? K_AUTOR : ARTIKEL.has(q.key) ? K_ANGEPASST : K_EINGEFUEGT);
 const kostenFehlt = (v: VersWort) =>
-  v.rund !== null ? K_FEHLT_RUND : v.eckig !== null ? K_FEHLT_ECKIG : ARTIKEL.has(v.key) ? K_ANGEPASST : K_FEHLT;
+  v.rundAussen !== null ? K_FEHLT_RUND / v.rundGroesse : v.eckig !== null ? K_FEHLT_ECKIG : ARTIKEL.has(v.key) ? K_ANGEPASST : K_FEHLT;
 
 type Schritt =
   | { typ: "paar"; q: ZitatWort; v: VersWort; vi: number }
@@ -277,7 +315,7 @@ function richteAus(
 }
 
 /** Die Wörter einer Gruppe, die in dieser Spanne vorkommen. */
-function gruppenGroesse(vers: readonly VersWort[], art: "rund" | "eckig", id: number): number {
+function gruppenGroesse(vers: readonly VersWort[], art: "rund" | "rundAussen" | "eckig", id: number): number {
   return vers.filter((w) => w[art] === id).length;
 }
 
@@ -338,19 +376,22 @@ function abweichungenAus(schritte: readonly Schritt[], vers: readonly VersWort[]
       lauf.push({ v: f.v, vi: f.vi });
       k++;
     }
+    // Die äußere runde Gruppe zuerst: Wer eine geschachtelte Anmerkung
+    // übergeht, übergeht sie ganz; wer nur ihren inneren Teil weglässt, trifft
+    // die innere Gruppe.
     let p = 0;
-    while (p < lauf.length) {
+    weiter: while (p < lauf.length) {
       const w = lauf[p]!.v;
-      const art = w.rund !== null ? "rund" : w.eckig !== null ? "eckig" : null;
-      const id = art === null ? null : w[art];
-      if (art !== null && id !== null) {
+      for (const schicht of ["rundAussen", "rund", "eckig"] as const) {
+        const id = w[schicht];
+        if (id === null) continue;
         let q = p;
-        while (q < lauf.length && lauf[q]!.v[art] === id) q++;
-        if (q - p === gruppenGroesse(vers, art, id)) {
-          haenge("klammer", null, lauf.slice(p, q).map((x) => x.v.roh).join(" "), art);
+        while (q < lauf.length && lauf[q]!.v[schicht] === id) q++;
+        if (q - p === gruppenGroesse(vers, schicht, id)) {
+          haenge("klammer", null, lauf.slice(p, q).map((x) => x.v.roh).join(" "), schicht === "eckig" ? "eckig" : "rund");
           schritt++;
           p = q;
-          continue;
+          continue weiter;
         }
       }
       haenge(ARTIKEL.has(w.key) ? "artikel" : "ausgelassen", null, w.roh);

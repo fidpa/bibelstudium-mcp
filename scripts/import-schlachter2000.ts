@@ -100,6 +100,48 @@ interface NoteRow {
 }
 
 /**
+ * Fehlende Leerzeichen, die schon in der Lieferung stehen, nicht im Import
+ * entstehen (gefunden 05.12.2026 über eine Wortsuche im ganzen SLT-Bestand).
+ * Sieben Stellen kleben im Fließtext; in 1Kor 6,16 trennt allein ein
+ * `<char>`-Tag die beiden Wörter, und ein Tag ist in dieser Lieferung kein
+ * Worttrenner (siehe `stripMarkup`). Der Vertrag verlangt den Wortlaut des
+ * gedruckten Originals, und dort stehen zwei Wörter; korrigiert wird nur das
+ * Leerzeichen, kein Buchstabe.
+ *
+ * Jeder Eintrag muss im Text seines Verses genau einmal treffen, sonst bricht
+ * der Import ab: Eine berichtigte Lieferung soll auffallen und ihren Eintrag
+ * hier löschen lassen, statt ihn still ins Leere laufen zu lassen.
+ */
+const KORREKTUREN: ReadonlyArray<{ buch: string; kapitel: number; vers: number; falsch: string; richtig: string }> = [
+  { buch: "GEN", kapitel: 3, vers: 16, falsch: "dichherrschen", richtig: "dich herrschen" },
+  { buch: "DEU", kapitel: 32, vers: 24, falsch: "verschmachtenund", richtig: "verschmachten und" },
+  { buch: "PRO", kapitel: 5, vers: 1, falsch: "Weisheitund", richtig: "Weisheit und" },
+  { buch: "PRO", kapitel: 7, vers: 1, falsch: "Worteund", richtig: "Worte und" },
+  { buch: "PRO", kapitel: 24, vers: 1, falsch: "nichtund", richtig: "nicht und" },
+  { buch: "EZK", kapitel: 16, vers: 13, falsch: "Ölgegessen", richtig: "Öl gegessen" },
+  { buch: "1CO", kapitel: 6, vers: 16, falsch: "einFleisch", richtig: "ein Fleisch" },
+  { buch: "2CO", kapitel: 9, vers: 3, falsch: "zunichtewird", richtig: "zunichte wird" },
+];
+
+/** Wendet `KORREKTUREN` an; bricht ab, wenn ein Eintrag nicht genau einmal trifft. */
+function korrigiere(verse: VerseRow[]): void {
+  for (const k of KORREKTUREN) {
+    const bookId = BOOKS[k.buch];
+    const v = verse.find((x) => x.book === bookId && x.chapter === k.kapitel && x.verse === k.vers);
+    const ort = `${k.buch} ${k.kapitel}:${k.vers}`;
+    if (!v) throw new Error(`Korrektur ${ort}: Vers nicht gelesen`);
+    const treffer = v.text.split(k.falsch).length - 1;
+    if (treffer !== 1) {
+      throw new Error(
+        `Korrektur ${ort}: "${k.falsch}" ${treffer}-mal im Vers, erwartet genau einmal. ` +
+          `Ist die Stelle in der Lieferung berichtigt, gehört der Eintrag aus KORREKTUREN entfernt.`
+      );
+    }
+    v.text = v.text.replace(k.falsch, k.richtig);
+  }
+}
+
+/**
  * Entfernt die XML-Auszeichnung aus einem Bruchstück und normalisiert Leerraum.
  *
  * Tags fallen zur **leeren** Zeichenkette, nicht zu einem Leerzeichen: Innerhalb
@@ -310,6 +352,8 @@ export async function main(): Promise<void> {
   }
 
   console.log(`  ${alleVerse.length} verses, ${alleNoten.length} footnotes parsed`);
+  korrigiere(alleVerse);
+  console.log(`  ${KORREKTUREN.length} fehlende Leerzeichen der Lieferung ergänzt`);
 
   // Plausibilität vor dem Schreiben: lieber gar nicht importieren als halb.
   if (alleVerse.length !== EXPECTED_VERSES) {

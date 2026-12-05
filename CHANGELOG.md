@@ -6,6 +6,21 @@ dokumentiert.
 Das Format orientiert sich an [Keep a Changelog](https://keepachangelog.com/de/1.1.0/),
 und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
+## [0.7.4] - 2026-12-05: Zitate ohne die langen Anmerkungen der Elberfelder gelten als angepasst
+
+### Behoben
+
+- **`bible_check_quote` übergeht lange und geschachtelte runde Anmerkungen als
+  eine Gruppe.** Bisher kam ein Zitat, das eine Anmerkung ab zehn Wörtern
+  wegließ, als `abweichend` zurück, mit einem Wort der Anmerkung als
+  Gegenstück; jetzt ist es `angepasst` mit einer Abweichung `klammer`. Das
+  betraf 1212 von 9784 runden Gruppen der Elberfelder und 49 bei Menge. Ein
+  Zitatwort, das im Vers fehlt, erscheint vor einer Anmerkung als
+  `eingefuegt`, nicht als Ersatz eines Anmerkungsworts.
+- Der Import der Schlachter 2000 ergänzt acht Leerzeichen, die in der
+  USX-Lieferung zwischen zwei Wörtern fehlen (etwa 1. Mose 3,16). Er bricht
+  ab, sobald eine Stelle nicht mehr genau so in der Lieferung steht.
+
 ## [0.7.3] - 2026-12-05: Die Verszählung eines Buchs über alle Übersetzungen
 
 ### Hinzugefügt

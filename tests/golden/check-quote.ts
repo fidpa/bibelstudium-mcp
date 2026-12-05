@@ -64,6 +64,12 @@ export const checkQuoteBuendel = buendel({
         einzeln("Laß uns gehen und anderen Göttern dienen, so sollst du ihm nicht zu Willen sein", "5Mo 13,6-8"),
         // 5 Artikel eingefügt, zwei Endungen; wörtlich steht es bei Luther
         einzeln("das ewige Leben haben", "Joh 3,16"),
+        // 6 lange, geschachtelte Anmerkung (13 Wörter) vor dem letzten Zitatwort übergangen
+        einzeln("zu seiner Zeit dem Willen Gottes gedient", "Apg 13,36"),
+        // 7 nur die innere Anmerkung übergangen, die äußere mitzitiert
+        einzeln("dem Willen Gottes (O. als er seinem Geschlecht durch den Willen Gottes) gedient hatte", "Apg 13,36"),
+        // 8 ein Wort am Zitatende, das im Vers fehlt, vor einer Anmerkung
+        einzeln("einen kostbaren Eckstein, aufs Festeste gegründet ist", "Jes 28,16"),
       ],
     }],
     mb: ["bible_check_quote", {
@@ -194,6 +200,29 @@ export const checkQuoteBuendel = buendel({
       "artikel,endung,endung"
     );
     eq("passt_zu: wörtlich bei Luther", JSON.stringify(e[4]?.passt_zu), JSON.stringify(["LUT"]));
+    eq(
+      "lange geschachtelte Anmerkung: als eine Gruppe übergangen",
+      abw(e[5]),
+      JSON.stringify([
+        {
+          art: "klammer",
+          text: "O als er seinem Geschlecht d h seinen Zeitgenossen durch den Willen Gottes",
+          klammer: "rund",
+          nach: 6,
+        },
+      ])
+    );
+    eq("lange geschachtelte Anmerkung: angepasst", e[5]?.urteil, "angepasst");
+    eq(
+      "innere Anmerkung allein übergangen: als Gruppe",
+      abw(e[6]),
+      JSON.stringify([{ art: "klammer", text: "d h seinen Zeitgenossen", klammer: "rund", nach: 8 }])
+    );
+    eq(
+      "Zitatwort vor einer Anmerkung: eingefügt, nicht gegen die Anmerkung ersetzt",
+      abw(e[7]),
+      JSON.stringify([{ art: "eingefuegt", zitat: "ist", nach: 6 }])
+    );
 
     // --- Menge: eckige Klammern gehören zum Wortlaut ---
     const m = eintraege(res.mb.json);
