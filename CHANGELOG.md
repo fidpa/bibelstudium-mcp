@@ -6,6 +6,19 @@ dokumentiert.
 Das Format orientiert sich an [Keep a Changelog](https://keepachangelog.com/de/1.1.0/),
 und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
+## [0.7.5] - 2026-12-06: Zwei Lesart-Anmerkungen der Elberfelder lauten „V. l.:" statt „v 1.:"
+
+### Behoben
+
+- **Der Download der Elberfelder berichtigt zwei Anmerkungen.** In Matthäus
+  27,34 und Markus 3,20 liefert die Quelle „v 1.:" vor einer anderen Lesart,
+  mit der Ziffer 1 statt des Buchstabens l. Gespeichert wird jetzt „V. l.:",
+  wie bei den übrigen Lesart-Kürzeln der Ausgabe. Ein Zitat dieser Anmerkungen
+  prüft `bible_check_quote` damit als `woertlich`. Der Download bricht ab,
+  sobald eine der beiden Stellen nicht mehr genau so in der Lieferung steht.
+  Wer die Korrektur in einer bestehenden Datenbank haben will, lädt die
+  Elberfelder neu (`bun run download ELB`).
+
 ## [0.7.4] - 2026-12-05: Zitate ohne die langen Anmerkungen der Elberfelder gelten als angepasst
 
 ### Behoben

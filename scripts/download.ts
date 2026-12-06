@@ -20,7 +20,8 @@
  * Jede Übersetzung wird in einer eigenen atomaren Datenbanksitzung geladen
  * (kopieren und umbenennen); ein abgebrochener Lauf über mehrere Übersetzungen
  * behält damit alles bereits Fertige. HTML-Fußnoten (<f>...</f>) werden aus dem
- * Verstext entfernt.
+ * Verstext entfernt; wo die Lieferung vom Druck abweicht, berichtigt
+ * `KORREKTUREN` einzelne Stellen.
  */
 
 import { BOOK_ALIASES } from "./aliases.ts";
@@ -69,6 +70,57 @@ function stripHtml(text: string): string {
     .replace(/<[^>]+>/g, "")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+/**
+ * Stellen, an denen die Lieferung vom Druck abweicht, je Übersetzung und Vers.
+ *
+ * In der Elberfelder steht zweimal „v 1.:" vor einer anderen Lesart, wo der
+ * Apparat sonst „And. l.:", „E. l.:" oder „Viele l.:" setzt (l. = lesen). Die
+ * Ziffer 1 steht dort für den Buchstaben l: Das Kürzel ist kein Versverweis,
+ * es folgt ein Doppelpunkt und der Wortlaut der Lesart. Eine zweite, von
+ * bolls.life unabhängige Digitalisierung (bibelkommentare.de, Elberfelder 1871)
+ * führt an beiden Stellen „V.l.:" (geprüft 06.12.2026). Die sechs übrigen
+ * „v 1" der Elberfelder sind Versverweise und bleiben, wie sie sind; deshalb
+ * ein Eintrag je Vers und keine Ersetzung über den Bestand.
+ */
+const KORREKTUREN: ReadonlyArray<{
+  readonly code: TranslationCode;
+  readonly buch: number;
+  readonly kapitel: number;
+  readonly vers: number;
+  readonly falsch: string;
+  readonly richtig: string;
+}> = [
+  { code: "ELB", buch: 40, kapitel: 27, vers: 34, falsch: "(v 1.: Wein", richtig: "(V. l.: Wein" },
+  { code: "ELB", buch: 41, kapitel: 3, vers: 20, falsch: "Haus. v 1.: er kommt", richtig: "Haus. V. l.: er kommt" },
+];
+
+/**
+ * Wendet die `KORREKTUREN` einer Übersetzung auf den bereinigten Verstext an.
+ *
+ * Bricht ab, wenn ein Eintrag nicht genau einmal trifft: Hat die Quelle die
+ * Stelle berichtigt oder anders gefasst, soll der Lauf das melden, statt die
+ * Korrektur still ins Leere gehen zu lassen.
+ */
+function korrigiere(code: TranslationCode, verse: Array<{ book: number; chapter: number; verse: number; text: string }>): number {
+  let angewandt = 0;
+  for (const k of KORREKTUREN) {
+    if (k.code !== code) continue;
+    const ort = `${code} ${k.buch} ${k.kapitel}:${k.vers}`;
+    const v = verse.find((x) => x.book === k.buch && x.chapter === k.kapitel && x.verse === k.vers);
+    if (!v) throw new Error(`Correction ${ort}: verse not in the export`);
+    const treffer = v.text.split(k.falsch).length - 1;
+    if (treffer !== 1) {
+      throw new Error(
+        `Correction ${ort}: "${k.falsch}" found ${treffer} times, expected exactly once. ` +
+          `If the source has fixed the passage, remove the entry from KORREKTUREN.`
+      );
+    }
+    v.text = v.text.replace(k.falsch, k.richtig);
+    angewandt++;
+  }
+  return angewandt;
 }
 
 /**
@@ -180,6 +232,9 @@ async function downloadTranslation(code: TranslationCode): Promise<void> {
   digest.add(raw);
   const verses = validateVerses(data, code);
   console.log(`Received ${verses.length} verses (${(raw.length / 1048576).toFixed(1)} MB)`);
+  const bereinigt = verses.map((v) => ({ ...v, text: stripHtml(v.text) }));
+  const korrigiert = korrigiere(code, bereinigt);
+  if (korrigiert > 0) console.log(`Corrected ${korrigiert} passage(s) that differ from the print`);
 
   const { db, commit, abort } = openAtomicDb(DB_PATH);
   try {
@@ -231,8 +286,8 @@ async function downloadTranslation(code: TranslationCode): Promise<void> {
     // Speicher, es gibt nichts zu streamen und keinen Zwischenstand, der sich zu
     // behalten lohnte.
     db.transaction(() => {
-      for (const v of verses) {
-        insertVerse.run(code, v.book, v.chapter, v.verse, stripHtml(v.text));
+      for (const v of bereinigt) {
+        insertVerse.run(code, v.book, v.chapter, v.verse, v.text);
       }
     })();
 

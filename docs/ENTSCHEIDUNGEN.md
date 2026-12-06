@@ -1971,6 +1971,19 @@ weiter ein Satzzeichen ohne Leerraum vor einem Umlaut, 2 weitere eine
 Klebestelle, und 3156 ein Leerzeichen vor einem Satzzeichen. Ob das aus
 der Quelle stammt, ist nicht gemessen.
 
+**Zwei Lesart-Kürzel der Elberfelder berichtigt der Download** (06.12.2026).
+In Mt 27,34 und Mk 3,20 liefert bolls.life „v 1.:" vor einer anderen Lesart,
+wo der Apparat sonst „And. l.:", „E. l.:" oder „Viele l.:" setzt; die Ziffer
+steht für den Buchstaben l. Eine zweite Digitalisierung der Elberfelder 1871
+(bibelkommentare.de) führt an beiden Stellen „V.l.:", die SWORD-Fassung von
+CrossWire dagegen dieselbe Ziffer wie bolls.life. Ein Druckfaksimile lag nicht
+vor. `scripts/download.ts` setzt „V. l.:" in der Schreibweise der übrigen
+Kürzel und bricht ab, sobald eine Stelle nicht mehr genau so in der Lieferung
+steht. Die sechs übrigen „v 1" der Elberfelder sind Versverweise und bleiben.
+Gesucht wurde auch nach weiteren Ziffern für Buchstaben (Ziffer im Wort, „1."
+vor einem Doppelpunkt außerhalb einer Stellenangabe, großes I im
+kleingeschriebenen Wort): keine weiteren Treffer.
+
 ## Die Volltextsuche filtert über rowid-Blöcke, nicht über eine Spalte
 
 *Gemessen 02.09.2026 mit sqlite3 und über stdio, 155 612 Verse in fünf Ausgaben.*
