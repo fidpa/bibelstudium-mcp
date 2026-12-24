@@ -50,6 +50,7 @@ import { DB_PATH } from "../src/db-path.ts";
 import { holeText, sleep } from "./hole.ts";
 import { alsSkript, berichteGroesse } from "./lauf.ts";
 import { openAtomicDb } from "./atomic-db.ts";
+import { parseStrongsLemmas, pruefeWoerter } from "./lieferung.ts";
 import { createSourceDigest, writeProvenance } from "./provenance.ts";
 
 const RAW_BASE =
@@ -81,13 +82,8 @@ function translit(beta: string): string {
 
 const fetchText = (url: string): Promise<string> => holeText(url);
 
-function parseStrongsLemmas(js: string): Map<string, string> {
-  const map = new Map<string, string>();
-  const re = /"G(\d+)":\{[^}]*?"lemma":"([^"]+)"/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(js)) !== null) map.set(m[1]!, m[2]!);
-  return map;
-}
+/** Gemessen sind 140 582 Wörter (24.12.2026). */
+const MIN_WOERTER = 135_000;
 
 // Token: Beta-Wort  Strong  [Robinson-Verbcode]  {MORPH}
 const TOKEN_RE = /([a-zA-Z']+)\s+(\d+)(?:\s+\d+)*\s*\{([^}]+)\}/g;
@@ -142,7 +138,7 @@ export async function main(): Promise<void> {
   const dStrongs = createSourceDigest(STRONGS_URL);
   const strongsJs = await fetchText(STRONGS_URL);
   dStrongs.add(strongsJs);
-  const lemmas = parseStrongsLemmas(strongsJs);
+  const lemmas = parseStrongsLemmas(strongsJs, "G");
   console.log(`  ${lemmas.size} Strong's lemmas loaded`);
   const dUtr = createSourceDigest(`${RAW_BASE}/*.UTR`);
 
@@ -176,7 +172,10 @@ export async function main(): Promise<void> {
         let m: RegExpExecArray | null;
         while ((m = TOKEN_RE.exec(text)) !== null) {
           const surface = translit(m[1]!);
-          const strong = m[2]!;
+          // Die Quelle schreibt „0", wo sie keine Nummer hat (fünf Wörter, etwa
+          // 1Thess 3,10). Als leere Nummer entfällt das Feld in der Antwort,
+          // statt ein „G0" auszugeben, das es nicht gibt.
+          const strong = m[2] === "0" ? "" : m[2]!;
           const morph = m[3]!;
           const lemma = lemmas.get(strong) ?? "";
           insert.run(bookId, v.chapter, v.verse, wordIndex, surface, lemma, strong, morph);
@@ -195,11 +194,9 @@ export async function main(): Promise<void> {
     await sleep(DELAY_MS);
   }
 
-  const count = db.query(
-    "SELECT COUNT(*) as n FROM original_words WHERE edition='tr'"
-  ).get() as { n: number };
+  const anzahl = pruefeWoerter(db, "tr", BOOKS, MIN_WOERTER);
   console.log(
-    `\nDone! ${count.n} TR word forms stored (imported ${totalWords}; ` +
+    `\nDone! ${anzahl} TR word forms stored (imported ${totalWords}; ` +
       `${totalGruppen} Variantengruppen auf die erste Lesart aufgelöst).`
   );
 

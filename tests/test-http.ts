@@ -29,6 +29,7 @@
  *   erfundenen Protokollrevisionen sind im selben Prozess deshalb nicht
  *   beliebig wiederholbar. Die wenigen hier bleiben weit darunter.
  */
+import { networkInterfaces } from "node:os";
 import { resolve, dirname } from "node:path";
 // Geteilt mit den Golden-Tests. Der Kern hängt an nichts weiter: Diese Datei
 // bleibt datenunabhängig und damit die einzige, die auch in der CI laufen kann.
@@ -56,7 +57,8 @@ const JSON_HEADERS = {
 
 // --- Serverstart ------------------------------------------------------------
 
-type Server = { proc: Bun.Subprocess; stop: () => void };
+/** `stderr()` liefert, was der Server bis zu diesem Augenblick geschrieben hat. */
+type Server = { proc: Bun.Subprocess; stop: () => void; stderr: () => string };
 
 // `protocolSightings` und der Deckel liegen in `src/transport.ts` (bis zum
 // 23.08.2026 in `server.ts`).
@@ -117,14 +119,15 @@ async function start(extraEnv: Record<string, string> = {}): Promise<Server> {
       void (async () => {
         try {
           while (true) {
-            const { done: d } = await reader.read();
+            const { value: v, done: d } = await reader.read();
             if (d) break;
+            seen += decoder.decode(v, { stream: true });
           }
         } catch {
           // Prozess beendet, nichts weiter zu tun.
         }
       })();
-      return { proc, stop };
+      return { proc, stop, stderr: () => seen };
     }
   }
 
@@ -237,6 +240,18 @@ try {
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
     });
     eq("bekannte Protokollrevision: 200", goodVersion.status, 200);
+
+    // Sammelanfragen: Die Grenze gilt der Zahl der Nachrichten, nicht der Form.
+    const sammel = (n: number) =>
+      probe("/mcp", {
+        method: "POST",
+        headers: JSON_HEADERS,
+        body: JSON.stringify(Array.from({ length: n }, (_, id) => ({ jsonrpc: "2.0", id, method: "ping" }))),
+      });
+    eq("Sammelanfrage mit zehn Nachrichten: 200", (await sammel(10)).status, 200);
+    const elf = await sammel(11);
+    eq("Sammelanfrage mit elf Nachrichten: 400", elf.status, 400);
+    has("Sammelanfrage mit elf Nachrichten: nennt die Grenze", elf.body, "at most 10 messages per batch, got 11");
 
     // Beide Kopfzeilen korrekt, sonst greift die Accept-Prüfung (406) oder die
     // des Inhaltstyps (415) vorher und der Parser wird nie erreicht.
@@ -698,6 +713,18 @@ try {
     }),
   });
   await antwort.text();
+  // Und einer, der scheitert: Die Bilanz nennt auch einen einzelnen Fehler mit
+  // seiner Klasse. Mit Datenbank ist das `eingabe`, ohne sie `bestand`.
+  await fetch(`http://127.0.0.1:${BILANZ_PORT}/mcp`, {
+    method: "POST",
+    headers: JSON_HEADERS,
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 2,
+      method: "tools/call",
+      params: { name: "bible_lookup", arguments: { chapter: 3 } },
+    }),
+  }).then((r) => r.text());
 
   proc.kill("SIGTERM");
   const beendet = await Promise.race([
@@ -710,6 +737,11 @@ try {
   const gesamt = await stderrGelesen;
   has("die Schlussbilanz steht auf stderr", gesamt, "Schlussbilanz (Version ");
   has("die Bilanz nennt den gezählten Aufruf", gesamt, "bible_server_info/ok=1");
+  check(
+    "die Bilanz nennt einen einzelnen Fehler mit seiner Klasse",
+    /fehler:bible_lookup\/(eingabe|bestand)=1/.test(gesamt),
+    gesamt.slice(-300)
+  );
   lacks("die Bilanz nennt keine Argumente", gesamt, "arguments");
 }
 
@@ -807,7 +839,106 @@ console.log("Protokoll-Telemetrie ohne Kopfzeile");
   proc.kill();
 }
 
+/**
+ * Eine Anfrage Byte für Byte, für Kopfzeilen, die `fetch` nicht durchlässt.
+ * Liefert den Statuscode, 0 bei verweigerter Verbindung.
+ */
+async function roh(port: number, zeilen: readonly string[], adresse = "127.0.0.1"): Promise<number> {
+  let empfangen = "";
+  const fertig = Promise.withResolvers<void>();
+  const frist = setTimeout(() => fertig.resolve(), 5_000);
+  try {
+    await Bun.connect({
+      hostname: adresse,
+      port,
+      socket: {
+        open: (s) => void s.write(zeilen.join("\r\n") + "\r\n\r\n"),
+        data: (s, d) => {
+          empfangen += d.toString();
+          s.end();
+          fertig.resolve();
+        },
+        close: () => fertig.resolve(),
+        error: () => fertig.resolve(),
+      },
+    });
+    await fertig.promise;
+  } catch {
+    return 0;
+  } finally {
+    clearTimeout(frist);
+  }
+  return Number(/^HTTP\/1\.[01] (\d{3})/.exec(empfangen)?.[1] ?? 0);
+}
+
+// Entscheidet auch über die Mindestzahl unten.
+const hatIpv6 = Object.values(networkInterfaces()).some((n) => n?.some((a) => a.address === "::1"));
+
+console.log("Bindung und unlesbare Anfragen");
+{
+  const BIND_PORT = 8945;
+  const BIND_METRIK = 9471;
+  // Leer gesetzt gilt wie ungesetzt. 127.0.0.2 antwortet nur, wenn an alle
+  // Schnittstellen gebunden ist (unter Linux; macOS kennt die Adresse nicht,
+  // dort trägt allein die Startzeile).
+  const leer = await start({
+    MCP_HTTP_PORT: String(BIND_PORT),
+    MCP_HTTP_HOST: "",
+    MCP_METRICS_PORT: String(BIND_METRIK),
+    MCP_METRICS_HOST: "",
+    BIBLE_DB_PATH: "/gibt/es/nicht",
+  });
+  try {
+    const get = (pfad: string, host = "Host: x") => [`GET ${pfad} HTTP/1.1`, host, "Connection: close"];
+    eq("leeres MCP_HTTP_HOST: von außen nicht erreichbar", await roh(BIND_PORT, get("/health"), "127.0.0.2"), 0);
+    eq("leeres MCP_METRICS_HOST: von außen nicht erreichbar", await roh(BIND_METRIK, get("/metrics"), "127.0.0.2"), 0);
+    has("leeres MCP_HTTP_HOST: die Startzeile nennt 127.0.0.1", leer.stderr(), `running on http://127.0.0.1:${BIND_PORT}/mcp`);
+    has("leeres MCP_METRICS_HOST: ebenso", leer.stderr(), `http://127.0.0.1:${BIND_METRIK}/metrics`);
+
+    // Dieselbe Instanz hat keine Datenbank, und die Überwachung sieht es.
+    const health = await fetch(`http://127.0.0.1:${BIND_PORT}/health`);
+    eq("/health ohne Datenbank: 503", health.status, 503);
+    eq("/health ohne Datenbank: Rumpf sagt fehler", ((await health.json()) as { status: string }).status, "fehler");
+
+    // Ein Host, der sich nicht lesen lässt, ist ein Fehler der Anfrage, und sein
+    // Wert gehört nicht ins Protokoll.
+    eq("unlesbarer Host: 400", await roh(BIND_PORT, get("/health", "Host: Frau-Muster[1")), 400);
+    eq("unlesbarer Host am Metrikport: 400", await roh(BIND_METRIK, get("/metrics", "Host: Frau-Muster[1")), 400);
+    eq("HTTP/1.0 ohne Host: /health antwortet", await roh(BIND_PORT, ["GET /health HTTP/1.0"]), 503);
+    await Bun.sleep(100);
+    lacks("unlesbarer Host: steht nicht im Protokoll", leer.stderr(), "Frau-Muster");
+  } finally {
+    leer.stop();
+    await leer.proc.exited;
+  }
+
+  // Hostnamen unterscheiden Groß- und Kleinschreibung nicht. Die Weißliste geht
+  // vor: Was sie nicht nennt, bekommt 421, auch wenn es unlesbar ist.
+  const liste = await start({ MCP_HTTP_PORT: String(BIND_PORT), MCP_HTTP_ALLOWED_HOSTS: "mcp.example.org" });
+  try {
+    const mit = (host: string) => roh(BIND_PORT, ["GET /health HTTP/1.1", `Host: ${host}`, "Connection: close"]);
+    const status = await mit("MCP.Example.org");
+    check("Weißliste: Großschreibung im Host zählt nicht", status === 200 || status === 503, String(status));
+    eq("Weißliste: fremder Host", await mit("mcp.example.com"), 421);
+    eq("Weißliste: unlesbarer Host", await mit("Frau-Muster[1"), 421);
+  } finally {
+    liste.stop();
+    await liste.proc.exited;
+  }
+
+  if (hatIpv6) {
+    const v6 = await start({ MCP_HTTP_PORT: String(BIND_PORT), MCP_HTTP_HOST: "::1" });
+    has("::1: die Adresse steht in Klammern", v6.stderr(), `http://[::1]:${BIND_PORT}/mcp`);
+    await Bun.sleep(100);
+    lacks("::1: keine Warnung vor Erreichbarkeit von außen", v6.stderr(), "WARNUNG");
+    v6.stop();
+    await v6.proc.exited;
+  } else {
+    console.log("  (übersprungen: kein ::1 auf diesem Rechner, zwei Prüfungen)");
+  }
+}
+
 // Mindestzahl wie in test-golden.ts: Fällt ein Block dieser Datei weg, sinkt die
-// Summe, ohne dass eine Prüfung rot würde. Gemessen 02.09.2026, beim Ergänzen
+// Summe, ohne dass eine Prüfung rot würde. Gemessen 24.12.2026, beim Ergänzen
 // mitziehen.
-abschluss(113);
+abschluss(hatIpv6 ? 132 : 130);

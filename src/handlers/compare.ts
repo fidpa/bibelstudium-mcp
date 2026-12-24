@@ -6,8 +6,9 @@
  * Ein Vorbehalt gehört nach oben, nicht in eine Verschachtelung: Widerspricht
  * die Bezeugungsnotiz dem Text der Edition, wiederholt die Antwort das als
  * `warnung` und `quellenkonflikte` vor den Daten, die es einschränkt. Tief
- * verschachtelt hieße ungelesen, und in rund jedem zehnten NT-Vers gehen Notiz
- * und Editionstext auseinander. Für die Frage, was in dieser Edition steht,
+ * verschachtelt hieße ungelesen. Der Abgleich findet in 587 von 7961 NT-Versen
+ * einen Widerspruch (gemessen 24.12.2026); das ist eine Untergrenze, weil er
+ * schweigt, wo sich nichts entscheiden lässt. Für die Frage, was in dieser Edition steht,
  * gilt der Editionstext, nicht die Notiz.
  */
 
@@ -45,6 +46,18 @@ export interface PaarVergleich {
 /** Was `paarVergleiche` als „gleich" meldet. Als Konstante, weil die
  *  Kapitelübersicht genau daran erkennt, welches Paar sie weglässt. */
 export const PAAR_IDENTISCH = "identisch (nach Normalisierung)";
+/** Führt keine der beiden Editionen den Vers, sind sie sich einig. Bis zum
+ *  24.12.2026 stand hier „Vers fehlt in Edition" mit der ersten allein, und das
+ *  las sich, als führte ihn die andere (Apg 8,37 und zehn weitere Verse). */
+export const PAAR_OHNE_VERS = "Vers fehlt in beiden Editionen";
+/** Was nach der Normalisierung an Unterschieden bleibt, für beide Werkzeuge. Die
+ *  Verseinteilung gehört dazu: Der Gnadengruß 2Kor 13,14 steht im SBLGNT in
+ *  Vers 13 und sah aus wie eine Auslassung; betroffen sind rund 45 Verse
+ *  (gemessen 24.12.2026). */
+export const RESTUNTERSCHIEDE =
+  "echte Textvarianten, Schreibvarianten oder eine andere Verseinteilung. Fehlen Wörter am " +
+  "Versanfang oder Versende oder fehlt der Vers ganz, können sie im Nachbarvers der anderen " +
+  "Edition stehen; vor der Aussage, der Text fehle dort, den Nachbarvers vergleichen.";
 
 /**
  * Vergleicht jede Edition mit jeder anderen, paarweise und normalisiert.
@@ -62,6 +75,10 @@ export function paarVergleiche(
       const A = texts[i]!;
       const B = texts[j]!;
       const paar = `${A.ed} ↔ ${B.ed}`;
+      if (A.words.length === 0 && B.words.length === 0) {
+        vergleiche.push({ paar, ergebnis: PAAR_OHNE_VERS });
+        continue;
+      }
       if (A.words.length === 0 || B.words.length === 0) {
         const fehlt = A.words.length === 0 ? A.ed : B.ed;
         vergleiche.push({ paar, ergebnis: `Vers fehlt in Edition "${fehlt}"` });
@@ -171,8 +188,9 @@ export function handleCompare(args: {
   // `bezeugung` ersatzlos, während der `hinweis` weiter darauf verwies, und ein
   // fremder Client stand vor der Wahl, das als „nicht bezeugt" zu deuten
   // (gemessen 06.08.2026). Nicht bezeugt heißt es gerade nicht: byzantine und tr
-  // führen den Vers mit je sieben Wörtern, allein SBLGNT lässt ihn aus. Neun
-  // NT-Verse haben keine TAGNT-Zeile. Der Fall, dass die Tabelle ganz fehlt,
+  // führen den Vers mit je sieben Wörtern, allein SBLGNT lässt ihn aus. 14
+  // NT-Verse haben keine TAGNT-Zeile (gemessen 24.12.2026). Der Fall, dass die
+  // Tabelle ganz fehlt,
   // bleibt draußen: Den beantwortet bible_server_info für die ganze Instanz,
   // nicht jeder einzelne Vers aufs Neue.
   let bezeugungFehlt: string | undefined;
@@ -225,8 +243,8 @@ export function handleCompare(args: {
           "STEPBible TAGNT (CC BY 4.0); Zeugen des Apparats, nicht die oben verglichenen " +
           "Editionen: NA28, NA27, Tyn(dale House), SBL, WH (Westcott-Hort), Treg(elles), TR, " +
           "Byz. Insbesondere ist 'Byz' hier eine Apparatspalte und nicht der oben verglichene " +
-          "Text 'byzantine' (Robinson-Pierpont 2018); beide gehen in 10,8 % der NT-Verse " +
-          "auseinander. Ebenso ist 'TR' die Apparatspalte (laut TAGNT Scrivener 1894) und " +
+          "Text 'byzantine' (Robinson-Pierpont 2018); beide können an einem Vers " +
+          "auseinandergehen. Ebenso ist 'TR' die Apparatspalte (laut TAGNT Scrivener 1894) und " +
           "nicht die Edition 'tr', die an den 261 Doppellesarten ihrer Quelle Stephanus 1550 " +
           "folgt. typ: N=Nestle-Aland, K=KJV/TR-Tradition, O=andere; Kleinbuchstabe = " +
           "ohne Übersetzungsrelevanz; »n/«n = Wortstellung verschoben.",
@@ -281,8 +299,7 @@ export function handleCompare(args: {
     // die klassifizierenden Felder zeigen, statt einen Fachbegriff einzustreuen.
     hinweis: [
       "Vergleich ignoriert Akzente, Groß-/Kleinschreibung und Schlusssigma (byzantine/tr sind " +
-        "unakzentuiert gespeichert). Verbleibende Unterschiede sind echte Textvarianten oder " +
-        "Schreibvarianten.",
+        `unakzentuiert gespeichert). Verbleibende Unterschiede sind ${RESTUNTERSCHIEDE}`,
       // Auf die klassifizierenden Felder zeigen, aber nur, wenn diese Antwort sie
       // führt. Sonst steht hier, dass die Art ungeklärt bleibt, und das Verbot
       // gilt weiter: Es ist der Grund für den ganzen Satz.
@@ -293,6 +310,8 @@ export function handleCompare(args: {
         : "Welche Art vorliegt, sagt diese Antwort nicht: " +
           (bezeugung !== undefined
             ? "Zu den aufgeführten Formen führt die Quelle keine Notiz. "
+            : stmtTagnt === null
+            ? "Die Bezeugung (STEPBible TAGNT) ist in dieser Datenbank nicht geladen. "
             : "Zu diesem Vers liegt keine Bezeugung vor, siehe 'bezeugung_fehlt'. ") +
           "Die sprachliche Erscheinung deshalb nicht benennen, auch nicht aus diesem " +
           "Hinweis erschlossen.",

@@ -22,6 +22,8 @@ const OVERLONG_NAME = "J".repeat(MAX_BOOK_LENGTH + 10);
 export const crossrefsBuendel = buendel({
   name: "crossrefs",
   calls: {
+    // Der Grenzfall: eine Spanne von fünf Versen, einer mehr als geliefert wird.
+    xrefFuenfVerse: ["bible_crossrefs", { book: "1. Mose", chapter: 1, verse: 11, limit: 15, translation: "LUT" }],
     xrefVerse999: ["bible_crossrefs", { book: "Joh", chapter: 3, verse: 999 }],
     xrefJoh146: ["bible_crossrefs", { book: "Joh", chapter: 14, verse: 6, limit: 5 }],
     // Ein zu langer Buchname ist ein Längenproblem, kein fehlendes oder unbekanntes Feld
@@ -103,6 +105,12 @@ export const crossrefsBuendel = buendel({
     ],
   },
   pruefe({ res }, ctx) {
+    {
+      const v = ((res.xrefFuenfVerse.json?.verweise ?? []) as Json[]).find((x) => x.stelle === "Psalter 65,9-13");
+      check("1Mo 1,11: der fünfversige Verweis ist da", v !== undefined);
+      check("Ps 65,9-13: der Text sagt, dass er weitergeht", String(v?.text ?? "").endsWith("… [bis V. 13]"));
+      eq("Ps 65,9-13: vier von fünf Versen", JSON.stringify(v?.abschnitt_gekuerzt), '{"verse_gezeigt":4,"verse_gesamt":5}');
+    }
     {
       const daniel = ((res.xrefTeilSpanne.json?.verweise ?? []) as Array<Json>).find((v) => v["stelle"] === "Daniel 4,34-35");
       check("1Chr 29,11 (MB): Verweis auf Daniel 4,34-35 gelistet", daniel !== undefined);

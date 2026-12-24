@@ -12,7 +12,7 @@
  * Einzeln lauffähig: `bun run tests/golden/uebergreifend.ts`
  */
 import { buendel, fahre } from "../lib/buendel.ts";
-import { check, eq, abschluss, type Json } from "../lib/zusicherungen.ts";
+import { abschluss, check, eq, has, type Json } from "../lib/zusicherungen.ts";
 import { isRecord } from "../schema-validator.ts";
 import { INVALID_PARAMS } from "../lib/mcp-client.ts";
 import { handleCompare } from "../../src/handlers/compare.ts";
@@ -21,7 +21,9 @@ import { handleCrossrefs } from "../../src/handlers/crossrefs.ts";
 import { handleLookup } from "../../src/handlers/lookup.ts";
 import { handleOriginal } from "../../src/handlers/original.ts";
 import { handleSearch } from "../../src/handlers/search.ts";
-import { fehlerKlasseVon, istLeeresErgebnis } from "../../src/werkzeug-helfer.ts";
+import { handleCheckQuote } from "../../src/handlers/check-quote.ts";
+import { handleLookupMany } from "../../src/handlers/lookup-many.ts";
+import { fehlerKlasseVon, istLeeresErgebnis, teilfehlerVon } from "../../src/werkzeug-helfer.ts";
 
 
 /**
@@ -81,6 +83,9 @@ export const uebergreifendBuendel = buendel({
     // deshalb das Argument der anderen an, wenn sein eigenes fehlt.
     versLookup: ["bible_lookup", { book: "Joh", chapter: 3, verse: 16, translation: "LUT" }],
     versOriginal: ["bible_original", { book: "Joh", chapter: 3, verses: "16" }],
+    versLeer: ["bible_original", { book: "Joh", chapter: 3, verse: "", verses: "16" }],
+    versLeerEinzel: ["bible_compare", { book: "Joh", chapter: 3, verse: "", verses: "16" }],
+    buchLeerraum: ["bible_lookup", { book: "  ", chapter: 1, verses: "1" }],
     versXref: ["bible_crossrefs", { book: "Joh", chapter: 3, verses: "16", limit: 1, translation: "LUT" }],
     versCompare: ["bible_compare", { book: "Joh", chapter: 3, verses: 16 }],
     // Das eigene Argument geht vor.
@@ -175,6 +180,9 @@ export const uebergreifendBuendel = buendel({
       eq(`${name} mit verses: derselbe Vers`, r.json?.reference, "Johannes 3,16");
     }
     eq("verse und verses zugleich: das eigene Argument gilt", res.versBeide.json?.reference, "Johannes 3,16");
+    eq("leeres verse neben verses: verses gilt", res.versLeer.json?.reference, "Johannes 3,16");
+    eq("leeres verse neben verses, Einzelvers-Werkzeug: ebenso", res.versLeerEinzel.json?.reference, "Johannes 3,16");
+    has("Leerraum als Buch: gilt als fehlend", res.buchLeerraum.text, "'book' is required");
     for (const [name, r] of [
       ["Spanne", res.versSpanne],
       ["Liste", res.versListe],
@@ -228,6 +236,18 @@ export const uebergreifendBuendel = buendel({
     eq("Wort ohne Vorkommen: leer", istLeeresErgebnis(handleConcordance({ strong: "G168" })), true);
     eq("Vers ohne Querverweis: leer", istLeeresErgebnis(handleCrossrefs({ book: "1. Mose", chapter: 1, verse: 13 })), true);
     eq("Fehler: nicht leer", istLeeresErgebnis(handleSearch({})), false);
+    // Ein gescheiterter Eintrag in einer geglückten Antwort: Er steht dort als
+    // `fehler`, und die Zählung der Klassen darf ihn nicht verlieren.
+    const teilweise = handleLookupMany({ translation: "LUT", stellen: [{ stelle: "Joh 3,16" }, { stelle: "Joh 3,150" }] });
+    eq("Mehrfachabruf: der Teilfehler wird gezählt", teilfehlerVon(teilweise).join(), "stelle");
+    const zitate = handleCheckQuote({
+      translation: "LUT",
+      pruefungen: [
+        { zitat: "Also hat Gott die Welt geliebt", kandidaten: [{ stelle: "Joh 3,16" }] },
+        { zitat: "Also", kandidaten: [{ stelle: "Joh 3,150" }] },
+      ],
+    });
+    eq("Zitatprüfung: der Teilfehler wird gezählt", teilfehlerVon(zitate).join(), "stelle");
 
     // Ein Werkzeug, das es nicht gibt, hat keinen `isError`-Kanal, durch den es antworten könnte.
     eq("unbekanntes Werkzeug: InvalidParams", unbekanntesWerkzeug.code, INVALID_PARAMS);

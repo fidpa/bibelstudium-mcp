@@ -161,7 +161,13 @@ export function versWoerter(verse: ReadonlyArray<{ text: string }>): VersWort[] 
 
 /** Das Zitat in Stücke zerlegt; Wörter in eckigen Klammern tragen `autor`. */
 export function zitatStuecke(zitat: string): ZitatWort[][] {
+  // Vor dem Zerlegen, nicht erst im Schlüssel: Text aus PDF und E-Book trägt
+  // zerlegte Umlaute, weiche Trennzeichen und Nullbreiten-Leerzeichen, und
+  // WORT_RE bricht das Wort an ihnen. Ein wörtliches „Götter" kam so als
+  // „Go tter" zurück und galt als falsch zitiert (gemessen 24.12.2026).
   return zitat
+    .normalize("NFC")
+    .replace(/[\u00AD\u200B\u2060\uFEFF]/g, "")
     .split(AUSLASSUNG_RE)
     .map((stueck) => {
       const out: ZitatWort[] = [];

@@ -68,6 +68,8 @@ export const lookupBuendel = buendel({
     kurzRuecklauf: ["bible_lookup", { book: "2Kor", chapter: 8, verses: "9" }],
     // Buchauflösung
     hesekiel: ["bible_lookup", { book: "Hesekiel-Zusatz", chapter: 1, verses: "1" }],
+    // Zwei Buchnamen stecken darin; der längste enthaltene muss gewinnen.
+    langname: ["bible_lookup", { book: "Offenbarung des Johannes", chapter: 1, verses: "1" }],
     sirach: ["bible_lookup", { book: "Sirach", chapter: 1, verses: "1" }],
     // Der bloße Titel „Weisheit" ist gebräuchlich; die Apokryphen-Meldung führt
     // ihn in ihrer eigenen Aufzählung, erkannte ihn aber lange nicht.
@@ -263,6 +265,7 @@ export const lookupBuendel = buendel({
 
     has("Hesekiel-Zusatz: Vorschlag", hesekiel.text, 'Am nächsten kommt "Hesekiel"');
     has("Hesekiel-Zusatz: Kanonumfang", hesekiel.text, "66 Bücher");
+    has("Offenbarung des Johannes: Vorschlag", res.langname.text, 'Am nächsten kommt "Offenbarung"');
     has("Sirach: als apokryph benannt", sirach.text, "apokryphen/deuterokanonischen");
     lacks("Sirach: kein Sacharja-Fehlvorschlag", sirach.text, "Sacharja");
 

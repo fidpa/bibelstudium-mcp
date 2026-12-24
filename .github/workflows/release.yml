@@ -26,7 +26,11 @@ jobs:
     name: Build bundles, open draft release
     runs-on: ubuntu-latest
     steps:
+      # No step pushes; the gh steps take GH_TOKEN from their own env. Without
+      # this the token stays in .git/config, readable by every tool that runs.
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
@@ -70,8 +74,9 @@ jobs:
             /^## \[/ && found { exit }
             found { print }
           ' CHANGELOG.md > /tmp/release-notes.md
-          if [ ! -s /tmp/release-notes.md ]; then
-            echo "::error::no CHANGELOG section '## [$VERSION]' found"
+          # Not '-s': a heading followed by a blank line leaves one newline.
+          if ! grep -q '[^[:space:]]' /tmp/release-notes.md; then
+            echo "::error::CHANGELOG section '## [$VERSION]' is missing or empty"
             exit 1
           fi
           cat /tmp/release-notes.md

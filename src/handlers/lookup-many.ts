@@ -35,6 +35,7 @@ import { eintragZuStelle } from "../stellen-parser.ts";
 import {
   bracketHints,
   errorResult,
+  fehlendeVerseSatz,
   jsonResult,
   keineVerseGefunden,
   lookupTeile,
@@ -104,9 +105,9 @@ export function handleLookupMany(rawArgs: unknown) {
   // Gleiche Sätze zur Verszählung gelten oft mehreren Einträgen desselben
   // Kapitels; gesammelt wird je Satz, wen er betrifft.
   const zaehlungen = new Map<string, string[]>();
-  // Ebenso die Sätze des Stellenparsers (Teilvers, Zahl allein als Vers), je
-  // Satz mit den Nummern der Einträge, die er betrifft.
-  const parserHinweise = new Map<string, number[]>();
+  // Ebenso die Sätze zu einzelnen Einträgen (Teilvers, Zahl allein als Vers,
+  // Verse, die es nicht gibt), je Satz mit den Nummern, die er betrifft.
+  const eintragHinweise = new Map<string, number[]>();
   let geliefert = 0;
   let ohneWortlaut = 0;
 
@@ -153,7 +154,7 @@ export function handleLookupMany(rawArgs: unknown) {
       scheitert(stelle.error, stelle.klasse);
       return;
     }
-    for (const satz of form.hinweise) parserHinweise.set(satz, [...(parserHinweise.get(satz) ?? []), nr]);
+    for (const satz of form.hinweise) eintragHinweise.set(satz, [...(eintragHinweise.get(satz) ?? []), nr]);
 
     const b = budgetFuer(stelle.code);
     const teile = lookupTeile(stelle.code, stelle.bookId, stelle.chapter, stelle.verses, b.verse, b.noten);
@@ -167,6 +168,8 @@ export function handleLookupMany(rawArgs: unknown) {
       stellen.push({ nr, anfrage: anfrageText(roh), translation, ohne_wortlaut: true });
       return;
     }
+    const fehlend = fehlendeVerseSatz(stelle.code, teile.fehlend);
+    if (fehlend !== null) eintragHinweise.set(fehlend, [...(eintragHinweise.get(fehlend) ?? []), nr]);
 
     geliefert += 1;
     gelieferteAusgaben.push(stelle.code);
@@ -238,7 +241,7 @@ export function handleLookupMany(rawArgs: unknown) {
   for (const [satz, kurzrefs] of zaehlungen) {
     hinweise.push(`Zu ${kurzrefs.join("; ")}: ${satz}`);
   }
-  for (const [satz, nummern] of parserHinweise) {
+  for (const [satz, nummern] of eintragHinweise) {
     hinweise.push(`Zu Eintrag ${nummern.join(", ")}: ${satz}`);
   }
   // Die Nennungspflicht einmal, gleich wie viele Einträge sie trifft: Der Satz

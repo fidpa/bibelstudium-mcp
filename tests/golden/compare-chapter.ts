@@ -31,6 +31,9 @@ const abweichendePaare = (j: Json | null): Array<Record<string, unknown>> =>
 export const compareChapterBuendel = buendel({
   name: "compare-chapter",
   calls: {
+    // Vers 1 und 5 tragen nur Schreibvarianten (Vers 5 sechs davon), Vers 18
+    // eine Bedeutungsvariante.
+    schreibvarianten: ["bible_compare_chapter", { book: "Mt", chapter: 1 }],
     kapitel: ["bible_compare_chapter", { book: "3Joh", chapter: 1 }],
     // Dieselben Verse einzeln, als Maßstab.
     einzel1: ["bible_compare", { book: "3Joh", chapter: 1, verse: 1 }],
@@ -47,6 +50,15 @@ export const compareChapterBuendel = buendel({
     versUmgekehrt: ["bible_compare_chapter", { book: "3Joh", chapter: 1, verses: "10-5" }],
   },
   pruefe({ res }) {
+    {
+      const r = res.schreibvarianten.json;
+      eq("Mt 1: Bedeutungsvarianten ohne die Schreibvarianten", r?.tagnt_bedeutungsvarianten, "10.18-19.24");
+      const verse = (r?.verse ?? []) as Json[];
+      const vers1 = verse.find((v) => v.vers === 1);
+      check("Mt 1,1: steht in der Liste", vers1 !== undefined);
+      eq("Mt 1,1: Schreibvariante trägt die Marke nicht", vers1?.tagnt_bedeutungsvariante, undefined);
+      has("Übersicht: nennt die andere Verseinteilung", hint(r), "im Nachbarvers der anderen Edition stehen");
+    }
     const { kapitel, einzel1, einzel4, einzel12 } = res;
     eq("Kapitel: kein Fehler", kapitel.isError, false);
     const j = kapitel.json;

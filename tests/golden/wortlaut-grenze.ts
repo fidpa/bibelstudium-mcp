@@ -69,6 +69,15 @@ export const wortlautGrenzeBuendel = buendel({
     } = res;
     const { resGrenzeSch, resGrenzeLut, resUebersetzungen } = ressourcen;
 
+    // Die beiden Zahlen im Satz zur Suche, an der Trefferliste gezählt.
+    {
+      const liste = (grenzeSuche50.json?.verse ?? []) as Json[];
+      const mit = liste.filter((v) => typeof v.text === "string").length;
+      check("Suche an der Grenze: Treffer mit und ohne Text", mit > 0 && mit < liste.length, `${mit} von ${liste.length}`);
+      has("Suche an der Grenze: nennt die Treffer mit Text", hint(grenzeSuche50.json), `Die ersten ${mit} gelisteten Treffer`);
+      has("Suche an der Grenze: nennt die Treffer ohne Text", hint(grenzeSuche50.json), `die übrigen ${liste.length - mit} allein 'stelle'`);
+    }
+
     type Gekuerzt = { verse_max: number; im_wortlaut: number; ohne_wortlaut: number };
     const gekuerzt = (r: ToolResult | ResourceResult | undefined): Gekuerzt | null =>
       (r?.json?.gekuerzt as Gekuerzt | undefined) ?? null;

@@ -9,6 +9,7 @@
  */
 
 import {
+  type KonkordanzZeile,
   availableEditions,
   editionsWithStrong,
   db,
@@ -20,6 +21,7 @@ import { DATASET_QUELLEN, EDITION_META, quellen } from "../editions.ts";
 import {
   type LimitGrenzen,
   MAX_LEMMA_LENGTH,
+  ZAEHLUNG_WLC,
   clampLimit,
   editionFuerTestament,
   errorResult,
@@ -52,6 +54,64 @@ function findStoredLemma(edition: string, lemma: string): string | null {
     lemmaIndexCache.set(edition, idx);
   }
   return idx.get(lemma.normalize("NFC")) ?? null;
+}
+
+const HEBR_KONSONANTEN = /[^\u05D0-\u05EA]/g;
+/** Der längste Abschnitt eines Wortes zwischen den OSHB-Trennern: ohne „und"
+ *  oder „in" davor bleibt der Namensteil selbst. */
+function namensteil(surface: string): string {
+  return surface
+    .split("/")
+    .map((s) => s.replace(HEBR_KONSONANTEN, ""))
+    .reduce((a, b) => (b.length > a.length ? b : a), "");
+}
+
+/**
+ * Fasst die Zeilen eines mehrteiligen hebräischen Namens zu einem Vorkommen
+ * zusammen.
+ *
+ * Der WLC führt „Bethlehem" als zwei Wörter mit derselben Strong-Nummer. Als
+ * Zeilen gezählt stand der Name 82-mal da statt 41-mal; betroffen sind 791
+ * Zeilen bei 254 Nummern (gemessen 24.12.2026). Gesammelt wird, bis die
+ * Konsonanten des Lemmas erreicht sind. Die Zahl seiner Wörter taugt nicht als
+ * Maß: Nergal-Sarezer hat im Lemma zwei Teile und im Text drei, Immanuel einen
+ * und zwei. Einfach alle Nachbarn gleicher Nummer zu verbinden ginge ebenso
+ * fehl, in 1. Chronik 8,34 steht Merib-Baal zweimal hintereinander.
+ */
+export function fasseNamenZusammen(rows: readonly KonkordanzZeile[]): KonkordanzZeile[] {
+  const out: KonkordanzZeile[] = [];
+  for (let i = 0; i < rows.length; ) {
+    const erste = rows[i]!;
+    const ziel = erste.lemma.replace(HEBR_KONSONANTEN, "");
+    // Maqqef oder Leerzeichen im Lemma. Ohne sie zählt nur, was das Lemma genau
+    // fortsetzt, sonst verschmölzen zwei gleiche Wörter hintereinander.
+    const mehrteilig = /[\s\u05BE]/.test(erste.lemma);
+    let bisher = namensteil(erste.surface);
+    const teile = [erste.surface];
+    let j = i + 1;
+    for (; j < rows.length; j++) {
+      const r = rows[j]!;
+      const nachbar =
+        r.book_id === erste.book_id && r.chapter === erste.chapter && r.verse === erste.verse &&
+        r.word_index === erste.word_index + teile.length && r.strong === erste.strong && r.lemma === erste.lemma;
+      if (!nachbar) break;
+      const teil = namensteil(r.surface);
+      if (mehrteilig ? bisher.length >= ziel.length : !ziel.startsWith(bisher + teil)) break;
+      bisher += teil;
+      teile.push(r.surface);
+    }
+    out.push(teile.length === 1 ? erste : { ...erste, surface: teile.join(" ") });
+    i = j;
+  }
+  return out;
+}
+
+/** Wie viele Strong-Nummern ein Lemma trägt, die häufigste zuerst; Wörter ohne
+ *  Nummer unter der leeren Zeichenkette. */
+function nummernNachHaeufigkeit(rows: readonly KonkordanzZeile[]): Array<[string, number]> {
+  const zahl = new Map<string, number>();
+  for (const r of rows) zahl.set(r.strong, (zahl.get(r.strong) ?? 0) + 1);
+  return [...zahl].sort((a, b) => b[1] - a[1]);
 }
 
 /**
@@ -153,6 +213,11 @@ export function handleConcordance(args: {
     const stored = findStoredLemma(edition, suche);
     if (stored !== null) rows = stmtConcordLemma.all(edition, stored);
   }
+  if (isHebrew) rows = fasseNamenZusammen(rows);
+  // Eine Schreibung kann mehrere Wörter meinen: אֵל steht 5510-mal für „zu" und
+  // 245-mal für „Gott" (642 Lemmata im WLC, gemessen 24.12.2026). Die
+  // Lexikonfelder gelten dann dem häufigsten, und der `hinweis` nennt alle.
+  const nummern = strongDigits === null ? nummernNachHaeufigkeit(rows) : [];
   // Null Vorkommen sind nur dann eine Zahl, wenn das Wort selbst bekannt ist:
   // eine Strong-Nummer mit Lexikoneintrag, oder ein Lemma, das eine andere
   // geladene Edition derselben Sprache führt. Sonst steht hinter der Null
@@ -210,12 +275,9 @@ export function handleConcordance(args: {
   };
   // Um den Eintrag des Strong-Wörterbuchs anreichern (Umschrift und Bedeutung),
   // sofern die Lexikontabelle geladen und eine Strong-Nummer bekannt ist.
-  const strongKey =
-    strongDigits !== null
-      ? (isHebrew ? "H" : "G") + strongDigits
-      : rows[0]?.strong
-        ? (isHebrew ? "H" : "G") + rows[0].strong
-        : null;
+  const vorsatz = isHebrew ? "H" : "G";
+  const gezeigteNummer = strongDigits ?? nummern.find(([n]) => n !== "")?.[0] ?? null;
+  const strongKey = gezeigteNummer === null ? null : vorsatz + gezeigteNummer;
   // Welches Lexikon tatsächlich beigetragen hat, entscheidet über die Nennung
   // weiter unten: translit, definition und kjv kommen aus den
   // Strong-Wörterbüchern (CC BY-SA), gloss und der Abbott-Smith-Eintrag von
@@ -263,6 +325,36 @@ export function handleConcordance(args: {
   if (leerGrund !== null) {
     hinweise.push(leerGrund);
   }
+  if (nummern.length > 1) {
+    const liste = nummern.map(([n, anzahl]) => {
+      if (n === "") return `ohne Nummer ${anzahl}`;
+      const gloss = stmtStrongDef?.get(vorsatz + n)?.gloss;
+      // Die Kurzbedeutungen stammen aus STEPBible und verpflichten zur Nennung.
+      if (gloss) usedStepLexicon = true;
+      return `${vorsatz}${n} ${anzahl}${gloss ? ` (${gloss})` : ""}`;
+    });
+    hinweise.push(
+      `Diese Schreibung steht für ${nummern.length} verschiedene Einträge: ${liste.join(", ")}. ` +
+        "'gesamt', 'verse', 'buecher' und 'vorkommen' zählen sie zusammen" +
+        (strongKey !== null ? `, die Lexikonfelder gelten ${strongKey}` : "") +
+        ". Für einen davon mit 'strong' abfragen."
+    );
+  }
+  // Nur bei Widerspruch: Wer Nummer und passendes Lemma schickt, hat nichts
+  // Übergangenes zu erfahren.
+  if (
+    strongDigits !== null &&
+    typeof args.lemma === "string" &&
+    args.lemma.trim() !== "" &&
+    rows.length > 0 &&
+    !rows.some((r) => r.lemma.normalize("NFC") === (args.lemma as string).trim().normalize("NFC"))
+  ) {
+    hinweise.push(
+      `Das mitgegebene 'lemma' passt nicht zu ${suche} (Grundform ${String(response.grundform)}) und ` +
+        `blieb unberücksichtigt; gezählt ist ${suche}.`
+    );
+  }
+  if (isHebrew && rows.length > 0) hinweise.push(ZAEHLUNG_WLC);
   if (rows.length > limit) {
     // Der Ausweg muss einer sein, den der Aufrufer gehen kann: Steht `limit`
     // schon auf der Obergrenze, ist Erhöhen keiner mehr (wie in bible_search).

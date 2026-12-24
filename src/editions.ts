@@ -233,5 +233,7 @@ export const NT_EDITION_ORDER = ["byzantine", "tr", "sblgnt"] as const;
 export function resolveEdition(input: unknown): string | null {
   if (input === undefined || input === null || input === "") return EDITION_ALIASES["byzantine"]!;
   if (typeof input !== "string") return null;
-  return EDITION_ALIASES[input.trim().toLowerCase()] ?? null;
+  // `hasOwn` wie in `resolveTranslation`: „constructor" ist kein Alias.
+  const alias = input.trim().toLowerCase();
+  return Object.hasOwn(EDITION_ALIASES, alias) ? EDITION_ALIASES[alias]! : null;
 }

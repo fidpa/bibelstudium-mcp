@@ -40,6 +40,9 @@ Platzhalter.
 - [Für Clients beider Ären bleiben wir als alter Server erkennbar](#für-clients-beider-ären-bleiben-wir-als-alter-server-erkennbar)
 - [Die Zähler liegen auf einem eigenen Port, und sie zählen Namen statt Anfragen](#die-zähler-liegen-auf-einem-eigenen-port-und-sie-zählen-namen-statt-anfragen)
 - [Die Host-Prüfung ist ein Opt-in, weil jede Vorgabe eine der beiden Seiten bräche](#die-host-prüfung-ist-ein-opt-in-weil-jede-vorgabe-eine-der-beiden-seiten-bräche)
+- [Eine Sammelanfrage trägt höchstens zehn Nachrichten](#eine-sammelanfrage-trägt-höchstens-zehn-nachrichten)
+- [`/health` liest bei jeder Probe ein anderes Kapitel](#health-liest-bei-jeder-probe-ein-anderes-kapitel)
+- [Der Aufbau läuft einmal je Prozess und rührt eine unlesbare Datei nicht an](#der-aufbau-läuft-einmal-je-prozess-und-rührt-eine-unlesbare-datei-nicht-an)
 
 **[Was die Werkzeuge ausliefern](#was-die-werkzeuge-ausliefern)**
 - [Ausgabeschemata von Hand, und warum `required` die teuerste Zeile ist](#ausgabeschemata-von-hand-und-warum-required-die-teuerste-zeile-ist)
@@ -57,6 +60,7 @@ Platzhalter.
 
 **[Fehlermeldungen und Argumentprüfung](#fehlermeldungen-und-argumentprüfung)**
 - [Eine Meldung nennt die verletzte Bedingung, nicht irgendeine](#eine-meldung-nennt-die-verletzte-bedingung-nicht-irgendeine)
+- [Ein Buchname trifft nur am Wortanfang](#ein-buchname-trifft-nur-am-wortanfang)
 - [Kein Fund ist ein Ergebnis, und ein Fehler bekommt eine Klasse](#kein-fund-ist-ein-ergebnis-und-ein-fehler-bekommt-eine-klasse)
 
 **[Prüfen und Messen](#prüfen-und-messen)**
@@ -491,6 +495,64 @@ Schritt 8 von `/lxc-deploy`, der die Version über den öffentlichen Weg misst.
 also nach Pfad- und Methodenweiche; die Prüfung hier steht vor allem anderen,
 wie die Origin-Prüfung seit dem 03.08.2026, und gilt damit auch für `/health`.
 
+## Eine Sammelanfrage trägt höchstens zehn Nachrichten
+
+*Gemessen 24.12.2026.*
+
+Protokollfassung 2025-03-26 verlangt, dass ein Server mehrere JSON-RPC-Nachrichten in
+einer Anfrage annimmt; das SDK erlaubt 100. Sie laufen nacheinander in dem einen
+Prozess, der alle Aufrufer bedient: 100-mal die Konkordanz zu G3588 hielt ihn 4,8 s
+an. Eine Ratenbegrenzung davor zählt das als eine Anfrage. Ab der elften Nachricht
+antwortet der Server mit 400 und nennt die Grenze.
+
+**Verworfen:** Sammelanfragen ganz abzuweisen. Das bräche diese Protokollfassung,
+die der Server weiter annimmt.
+
+## `/health` liest bei jeder Probe ein anderes Kapitel
+
+*Gemessen 24.12.2026.*
+
+Die Probe zählte bis dahin die Bücher. Diese Tabelle liegt nach dem Start im
+Seiten-Cache von SQLite und blieb lesbar, während jeder Abruf an einer im Betrieb
+beschädigten Datei scheiterte. Ein fester Vers hilft nicht, denn auch er liegt
+nach der ersten Probe im Cache. Die Probe liest deshalb jedes Mal den ersten Vers
+des nächsten Kapitels, reihum durch alle 1189.
+
+Das ist kein Nachweis über die ganze Datei. Trifft ein Aufruf auf eine
+beschädigte Stelle, die keine Probe gelesen hat, steht das im Protokoll, und zwar
+nur mit dem Code von SQLite und höchstens einmal in zehn Minuten je Code. Die
+Meldung selbst könnte einen Suchausdruck enthalten.
+
+**Verworfen:** `PRAGMA quick_check` in der Probe. Er liest die ganze Datei, und
+`/health` ist ohne Anmeldung erreichbar.
+
+## Der Aufbau läuft einmal je Prozess und rührt eine unlesbare Datei nicht an
+
+*Gemessen 24.12.2026.*
+
+Ruft ein Client `bible_setup` nach einem Zeitlimit noch einmal auf, während der
+erste Aufbau läuft, bekommt er dessen Bericht. Vorher liefen zwei Aufbauten auf
+derselben Arbeitskopie, und Editionen fehlten danach. Ist der Aufbau fertig,
+verlangt jede Meldung den Neustart statt eines weiteren Downloads.
+
+Fiel eine Quelle aus, lädt ein weiterer Aufruf nur, was fehlt, auch nach einem
+Neustart. `bible_setup` erscheint in der Werkzeugliste deshalb, solange ein
+Bestandteil fehlt, und verschwindet erst bei vollständigem Bestand. Vorher nannte
+die Abweisung Befehle, die Bun und das Repository verlangen, und wer das Bundle
+nutzt, hat beides nicht. Beim Nachladen ist auch der erste Schritt keine
+Voraussetzung: Scheitern die Übersetzungen, laufen die übrigen Schritte weiter.
+
+Über die Kommandozeile endet ein unvollständiger Aufbau mit 2, ein Abbruch ohne
+nutzbare Datenbank mit 1. Mit 0 hielte eine Befehlskette den lückenhaften Bestand
+für vollständig.
+
+Eine vorhandene, aber unbrauchbare Datei hat zwei Ursachen mit
+entgegengesetzter Behandlung. Eine **beschädigte** Datei benennt der Aufbau um
+(`bible.db.beschaedigt-<Zeit>`) und beginnt leer. Gelöscht wird sie nicht, weil sie
+eine Ausgabe enthalten kann, die kein Download wiederbringt. Eine **unlesbare**
+Datei, etwa wegen fehlender Rechte, kann gesund sein: Dort lehnt der Aufbau ab und
+nennt die Zugriffsrechte.
+
 # Was die Werkzeuge ausliefern
 
 ---
@@ -630,7 +692,7 @@ ist nicht Fleißarbeit, sondern der eigentliche Entwurf.
 | `bible_crossrefs` | `verse_einzeln`, `lesehinweis`, `hinweis` | `verse_einzeln` nur bei mehrversigem Ziel im selben Kapitel |
 | `bible_concordance` | sechs Lexikonfelder, `hinweis` | `hinweis` bei gekürzter Liste **oder** vorhandenem `kjv_woerter`; beide Sätze können zusammen dastehen |
 | `bible_search` | `vorkommen_gesamt`, `verteilung` | beide entfallen oberhalb `OCCURRENCE_SCAN_LIMIT`, gemessen an „der" mit 13 033 Treffern |
-| `bible_compare` | `warnung`, `quellenkonflikte`, `bezeugung`, `bezeugung_fehlt` | `bezeugung` fehlt bei **9** NT-Versen ohne TAGNT-Zeile, darunter Joh 7,53; dort steht `bezeugung_fehlt` mit dem Grund |
+| `bible_compare` | `warnung`, `quellenkonflikte`, `bezeugung`, `bezeugung_fehlt` | `bezeugung` fehlt bei **14** NT-Versen ohne TAGNT-Zeile, darunter Joh 7,53; dort steht `bezeugung_fehlt` mit dem Grund |
 | `bible_server_info` | `daten_stand`, `hinweis`, `kanon`, `zusatzdaten.strong_lexikon_sprache`, je Ausgabe `lizenz`/`nennung`/`verse_max` | `kanon` nur mit Datenbank, sonst wären es 0 Bücher; die Sprachangabe nur mit geladenem Lexikon; die drei Ausgabefelder fehlen bei einem Kürzel, das die Registry nicht kennt |
 
 Die vier Werkzeuge mit einer Kopf-Stellenangabe (`bible_lookup`, `bible_original`,
@@ -1254,6 +1316,21 @@ be an integer between 1 and 150", also eine Bereichsaussage über einen Wert, de
 nicht da ist. Das zu ändern wäre eine Verhaltensänderung und lag außerhalb des
 Auftrags.
 
+## Ein Buchname trifft nur am Wortanfang
+
+*Gemessen 24.12.2026.*
+
+Im Feld `book` darf ein Name unvollständig sein, wenn er kein Alias ist. Gesucht
+wurde er an jeder Stelle des Buchnamens, und dann kam der Text eines falschen
+Buchs, ohne Hinweis: „Ga“ ergab Haggai, „He“ Nehemia, „Bar“ (Baruch) die
+Offenbarung. Jetzt zählt nur der Anfang eines Wortes. „Ga“ ist Galater, „Kor“
+weiter der 1. Korintherbrief, und ein Stück aus der Wortmitte bekommt eine
+Fehlermeldung.
+
+„Lied“ für das Hohelied traf nur über die Wortmitte und ist deshalb jetzt ein Alias.
+Aliase stehen in der Datenbank: Eine ältere kennt ihn erst, wenn `bun run download`
+gelaufen ist.
+
 ## Kein Fund ist ein Ergebnis, und ein Fehler bekommt eine Klasse
 
 *Gemessen 13. und 17.11.2026, an den Zählern je Werkzeug und Ausgang und an
@@ -1324,7 +1401,7 @@ Ergebnis mehr, sondern ein harter Fehler beim Client. Die Golden-Tests decken di
 benannten Fälle ab; dazwischen liegt jeder selten genommene Rückgabepfad.
 `tests/schema-coverage.ts` (`bun run test:schemas`) prüft deshalb in die Breite:
 deterministisch gezogen (jeder 700. Luther-Vers durch alle Werkzeuge, alle
-Übersetzungen, alle NT-Editionen, dazu die neun NT-Verse ohne TAGNT-Zeile), jede
+Übersetzungen, alle NT-Editionen, dazu die 14 NT-Verse ohne TAGNT-Zeile), jede
 Antwort gegen das `outputSchema` aus `tools/list`.
 
 Erster Lauf: 420 Aufrufe, 416 gültig, **0** Schemafehler, **0** Erfolgsantworten
@@ -1450,6 +1527,37 @@ aber einen bisher erfolgreichen Aufruf in einen Fehler und bräche jeden Client,
 der `texttyp` pauschal mitsendet. Die Regel dieses Servers lautet nicht „streng
 abweisen", sondern: Wo etwas übergangen oder gekürzt wird, steht das im
 Ergebnis.
+
+### Dasselbe gilt für ein zweites Suchwort und für eine mehrdeutige Schreibung
+
+*Gemessen 24.12.2026.*
+
+Kommen `strong` und `lemma` zusammen, sucht die Konkordanz nach der Nummer. Passt
+das Lemma nicht dazu, sagt der `hinweis` es. Und eine Schreibung kann für
+mehrere Wörterbucheinträge stehen: אֵל steht im WLC unter vier Nummern, 5510-mal
+unter H413 („zu“) und 245-mal unter H410 („Gott“). Die Antwort zählte alle
+zusammen und zeigte das Lexikon eines einzigen Eintrags. Sie zählt weiter
+zusammen, nennt aber die Einträge mit ihrer Häufigkeit und sagt, für welchen die
+Lexikonfelder gelten.
+
+**Verworfen:** ein mehrdeutiges Lemma als Fehler abzuweisen, aus demselben Grund
+wie oben.
+
+### Ein mehrteiliger hebräischer Name ist ein Vorkommen
+
+*Gemessen 24.12.2026.*
+
+Der WLC führt Namen wie Bethlehem auf zwei Zeilen, jede mit derselben Nummer und
+derselben Grundform. Gezählt wurden Zeilen, also 82 statt 41 Vorkommen.
+Insgesamt sind es 791 überzählige Zeilen bei 254 Nummern.
+
+Zusammengefasst werden benachbarte Zeilen anhand der Konsonanten: Die Teile
+müssen die Grundform von vorn aufbauen, bis sie vollständig ist. Damit bleiben
+zwei Nennungen hintereinander zwei Vorkommen (Merib-Baal in 1. Chronik 8,34).
+
+**Verworfen:** nach der Zahl der Wörter in der Grundform zusammenzufassen.
+Nergal-Sarezer steht auf drei Zeilen bei zwei Wörtern, Immanuel auf zwei Zeilen
+bei einem.
 
 ### Was dabei bewusst nicht geändert wurde
 
@@ -1579,6 +1687,40 @@ Grund. Eine still weggelassene Zeile wäre von einer vergessenen Quelle nicht zu
 unterscheiden; wird die Ausnahme entfernt, meldet die Prüfung die Zeile sofort
 als unbekannt.
 
+### Jede Lieferung wird gezählt, bevor sie den Bestand ersetzt
+
+*Gemessen 24.12.2026.*
+
+Die Prüfsumme sagt hinterher, dass etwas anderes ankam. Vorher prüfte nichts, ob
+überhaupt etwas ankam: Antwortete eine Quelle mit Status 200 und einer
+HTML-Seite, löschte das Skript die alte Edition, meldete „Done! 0 word forms
+stored" und endete mit 0. Danach sagte der Server über Johannes 3,16, der Vers
+fehle im Mehrheitstext.
+
+Jetzt gilt je Quelle eine Untergrenze knapp unter dem gemessenen Stand: für die
+vier Grundtexte die Wortzahl, dazu kein Buch ohne Wörter, für die
+Strong-Wörterbücher und die Querverweise die Zahl der Einträge. Bei den
+Übersetzungen muss jedes Buch so viele Kapitel haben, wie die Bücherliste der
+Quelle nennt. Wird eine Grenze verletzt, endet das Skript mit 1, und der bisherige
+Bestand bleibt.
+
+**Grenze des Verfahrens:** Eine halbe Datei bei einem kleinen Buch geht durch. Die
+Abweichung zeigt dann `bun run pruefe:quellen`.
+
+### Der Mehrheitstext kommt von einem festen Stand
+
+*Gemessen 24.12.2026.*
+
+`byztxt/byzantine-majority-text` hat mit v4.0.0 (26.11.2026) seine Dateien
+umgezogen; der alte Pfad auf dem Hauptzweig antwortet mit 404. `download-byz.ts` lädt
+deshalb den Commit des Tags v3.3.4. Er liefert dieselben 140 149 Wörter und
+dieselbe Prüfsumme wie bisher. In `provenance` und im Manifest behält die Quelle
+ihren alten Namen, damit auch eine früher geladene Datenbank prüfbar bleibt.
+
+**Verworfen:** gleich auf die neue Ausgabe umzustellen. Laut ihrer README ändert sie
+Formcodes; ob der Wortlaut gleich bleibt, ist nicht gemessen und wäre vorher zu
+prüfen.
+
 ### Der zweite Guard sitzt in der CI
 
 `.gitignore` schützt `data/` nur, solange nichts dort getrackt ist: Ignore-Regeln
@@ -1666,6 +1808,28 @@ Der Vorbehalt hängt **nicht** an der Flagge. Die Flagge setzt `original_words`
 mit WLC voraus, und ihre Abwesenheit ist keine Entwarnung; der Satz im `hinweis`
 steht deshalb bei jeder Gruppe mit einem AT-Mitglied, auch wenn nichts geprüft
 werden konnte.
+
+### Die Querverweise zählen nicht wie die Parallelstellen
+
+*Gemessen 24.12.2026.*
+
+OpenBible.info zählt wie Luther 1912: Von 344 781 Verweisen findet jeder dort
+seinen Zielvers, in Menge gehen 1628 ins Leere. Zahlreicher sind die stillen
+Fälle. 34 727 Verweise (10,1 %) führen in ein Kapitel, das Menge anders zählt als
+Luther. Der Verweis von Römer 5,12 auf Psalm 51,5 lieferte dort den Text eines
+anderen Verses, und die Antwort sagte es nicht.
+
+Eine Antwort von `bible_crossrefs` enthält also zwei Zählungen: die der
+Querverweise und die hebräische der Parallelstellen. Beide bekommen denselben
+Feldnamen `zaehlung_abweichend`, am Verweis gegen Luther gemessen, an der
+Parallelstelle gegen den WLC. Ist Luther nicht geladen, vergleicht der Server mit
+der Schlachter 1951. Fehlt auch sie, sagt der `hinweis`, dass sich die Zählung
+nicht prüfen ließ. Weicht schon das abgefragte Kapitel ab, steht das ebenfalls im
+`hinweis`, auch bei einem leeren Ergebnis: Joel 4,1 gibt es in Menge, die Quelle
+führt aber nur drei Kapitel.
+
+`bible_original` und `bible_concordance` geben im Alten Testament hebräische
+Verszahlen aus und sagen das seither ebenso.
 
 ## Die Parallelstellen bekommen ein Teilbudget, kein zweites Budget
 
@@ -1974,12 +2138,15 @@ der Quelle stammt, ist nicht gemessen.
 **Zwei Lesart-Kürzel der Elberfelder berichtigt der Download** (06.12.2026).
 In Mt 27,34 und Mk 3,20 liefert bolls.life „v 1.:" vor einer anderen Lesart,
 wo der Apparat sonst „And. l.:", „E. l.:" oder „Viele l.:" setzt; die Ziffer
-steht für den Buchstaben l. Eine zweite Digitalisierung der Elberfelder 1871
-(bibelkommentare.de) führt an beiden Stellen „V.l.:", die SWORD-Fassung von
-CrossWire dagegen dieselbe Ziffer wie bolls.life. Ein Druckfaksimile lag nicht
-vor. `scripts/download.ts` setzt „V. l.:" in der Schreibweise der übrigen
-Kürzel und bricht ab, sobald eine Stelle nicht mehr genau so in der Lieferung
-steht. Die sechs übrigen „v 1" der Elberfelder sind Versverweise und bleiben.
+steht für den Buchstaben l. Die sprachlich revidierte Elberfelder von
+bibelkommentare.de (2019, geschützt, siehe `docs/UEBERSETZUNGEN.md`) führt an
+beiden Stellen „V.l.:", die SWORD-Fassung von CrossWire dagegen dieselbe Ziffer
+wie bolls.life; sie ist also kein unabhängiger Beleg. Die gemeinfreie
+unrevidierte Fassung bei eBible.org führt keine Anmerkungen. Ein
+Druckfaksimile lag nicht vor. `scripts/download.ts` setzt „V. l.:" in der
+Schreibweise der übrigen Kürzel. Berichtigt die Quelle eine Stelle selbst, sagt der
+Lauf es und geht weiter (seit 24.12.2026; vorher wäre jeder Erstaufbau bis zum
+nächsten Release gescheitert). Steht dort etwas Drittes, bricht er ab. Die sechs übrigen „v 1" der Elberfelder sind Versverweise und bleiben.
 Gesucht wurde auch nach weiteren Ziffern für Buchstaben (Ziffer im Wort, „1."
 vor einem Doppelpunkt außerhalb einer Stellenangabe, großes I im
 kleingeschriebenen Wort): keine weiteren Treffer.
@@ -2066,7 +2233,12 @@ liefert der mit den geringeren Kosten die Abweichungen.
   gleichem Anfang und passender Endung gilt als Endung. Eine Stammformreduktion
   (Snowball) wäre nicht nachweislich besser und brächte eine Abhängigkeit.
 - *Artikel*: gewechselt, eingefügt oder ausgelassen eine eigene Art, weil Zitate
-  ihn beim Einpassen in den Satz am häufigsten ändern.
+  ihn beim Einpassen in den Satz am häufigsten ändern. In Kauf genommen: „Der ist
+  mein Hirte“ gilt als `angepasst`, obwohl „HERR“ fehlt, denn das übrige Wort
+  gilt als vertauschter Artikel. Geprüft und verworfen (24.12.2026, 17 430
+  gestellte Zitate aus Luther): Zählt der Tausch nur bis zum Abstand von drei Wörtern,
+  sinken die übersehenen Auslassungen von zwei Wörtern von 4502 auf 1169, und
+  richtige Zitate mit falschem Alarm steigen von 6 auf 1096.
 - *Klammern*: In Elberfelder (8003 Verse) und Menge (9380) stehen Anmerkungen
   der Ausgabe in runden Klammern im Verstext (gemessen 05.12.2026). Eine ganz
   übergangene runde Gruppe ist eine Anpassung. Wörter in eckigen Klammern sind

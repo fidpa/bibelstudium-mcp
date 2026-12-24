@@ -57,7 +57,7 @@ export function handleOriginal(args: {
   if (chapter === null || chapter < 1 || chapter > MAX_CHAPTER) {
     return errorResult(chapterOutOfRange, "eingabe");
   }
-  const hatVerse = args.verse !== undefined && args.verse !== null;
+  const hatVerse = args.verse !== undefined && args.verse !== null && args.verse !== "";
   const hatVerses = args.verses !== undefined && args.verses !== null && args.verses !== "";
   let verse: number[];
   if (!hatVerse && hatVerses) {

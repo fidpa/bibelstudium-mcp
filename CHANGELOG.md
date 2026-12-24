@@ -6,6 +6,40 @@ dokumentiert.
 Das Format orientiert sich an [Keep a Changelog](https://keepachangelog.com/de/1.1.0/),
 und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
+## [0.7.6] - 2026-12-24: Der Mehrheitstext lässt sich wieder laden, und Buchkürzel treffen nicht mehr das falsche Buch
+
+### Behoben
+
+- **Der Download des Mehrheitstexts funktioniert wieder.** Seine Quelle hat ihre
+  Dateien am 26.11.2026 verschoben; einem neuen Aufbau fehlte seither die
+  voreingestellte NT-Edition. Geladen wird der unveränderte Stand `v3.3.4`.
+- Ein unvollständiger Buchname trifft nur noch am Wortanfang: „Ga" ist Galater,
+  nicht Haggai.
+- Eine unvollständige Lieferung ersetzt den vorhandenen Bestand nicht mehr.
+- `bible_concordance` zählt mehrteilige hebräische Namen einmal (Bethlehem 41
+  statt 82) und nennt Schreibungen, die für mehrere Einträge stehen.
+- `/health` erkennt eine Datenbank, die im Betrieb beschädigt wird. Leer
+  gesetzte `MCP_HTTP_HOST` und `MCP_METRICS_HOST` binden an `127.0.0.1`.
+
+### Hinzugefügt
+
+- `bible_crossrefs` markiert mit `zaehlung_abweichend` Verweise, deren Kapitel die
+  Ausgabe anders zählt als die Quelle.
+- `bible_setup` lädt einzeln nach, was fehlt, und legt eine beschädigte
+  Datenbank beiseite.
+- `bible_search` nimmt deutsche Anführungszeichen und `*` am Ende einer Phrase.
+
+### Geändert
+
+- Ein unvollständiger Aufbau über die Kommandozeile endet mit 2 statt 0.
+- Eine Sammelanfrage über HTTP trägt höchstens zehn Nachrichten.
+- „Lied" für das Hohelied braucht einen neuen Lauf von `bun run download`.
+
+### Sicherheit
+
+- `hono` auf 4.13.28 (GHSA-fchq-xxfc-3c5m), dazu das MCP-SDK auf 1.32.3. `hono` läuft
+  im Server-Binary nicht mit.
+
 ## [0.7.5] - 2026-12-06: Zwei Lesart-Anmerkungen der Elberfelder lauten „V. l.:" statt „v 1.:"
 
 ### Behoben

@@ -83,12 +83,14 @@ jobs:
             -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"registry-publish-gate","version":"0"}}}')
           PAYLOAD=$(printf '%s\n' "$RESPONSE" | sed -n 's/^data: //p' | head -1)
           [ -n "$PAYLOAD" ] || PAYLOAD="$RESPONSE"
-          LIVE=$(printf '%s' "$PAYLOAD" | jq -r '.result.serverInfo.version // empty' 2>/dev/null)
+          # '|| true': on a non-JSON answer jq fails, and with 'bash -e' the step
+          # would end right here, before the message below prints the reason.
+          LIVE=$(printf '%s' "$PAYLOAD" | jq -r '.result.serverInfo.version // empty' 2>/dev/null || true)
 
           echo "package.json=$PKG  endpoint=${LIVE:-<none>}"
 
-          # Cloudflare in front of the endpoint blocks at roughly 17 requests
-          # per 10 seconds and answers 429, which reads like an outage. One call
+          # Cloudflare in front of the endpoint limits requests per 10 seconds
+          # and answers 429 with a page that is not JSON, which reads like an outage. One call
           # is enough here; do not add a retry loop.
           if [ -z "$LIVE" ]; then
             echo "::error::endpoint did not report a version (see log for the raw response)"

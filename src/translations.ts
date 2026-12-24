@@ -163,5 +163,8 @@ export function resolveTranslation(
 ): TranslationCode | null {
   if (input === undefined || input === null || input === "") return fallback;
   if (typeof input !== "string") return null;
-  return TRANSLATION_ALIASES[input.trim().toLowerCase()] ?? null;
+  // `hasOwn`, weil ein gewöhnliches Objekt auch Geerbtes findet: „constructor"
+  // galt als bekanntes Kürzel und endete als TypeError (gemessen 24.12.2026).
+  const alias = input.trim().toLowerCase();
+  return Object.hasOwn(TRANSLATION_ALIASES, alias) ? TRANSLATION_ALIASES[alias]! : null;
 }

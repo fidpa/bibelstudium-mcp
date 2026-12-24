@@ -26,6 +26,7 @@ import { DB_PATH } from "../src/db-path.ts";
 import { holeText, sleep } from "./hole.ts";
 import { alsSkript, berichteGroesse } from "./lauf.ts";
 import { openAtomicDb } from "./atomic-db.ts";
+import { pruefeWoerter } from "./lieferung.ts";
 import { createSourceDigest, writeProvenance } from "./provenance.ts";
 
 const RAW_BASE = "https://raw.githubusercontent.com/morphgnt/sblgnt/master";
@@ -47,6 +48,8 @@ const FILES = [
 ] as const;
 
 const BOLLS_OFFSET = 39;
+/** Gemessen sind 137 554 Wörter (24.12.2026). */
+const MIN_WOERTER = 133_000;
 
 const fetchText = (file: string): Promise<string> => holeText(`${RAW_BASE}/${file}`);
 
@@ -107,10 +110,9 @@ export async function main(): Promise<void> {
     await sleep(DELAY_MS);
   }
 
-  const count = db.query(
-    "SELECT COUNT(*) as n FROM original_words WHERE edition='sblgnt'"
-  ).get() as { n: number };
-  console.log(`\nDone! ${count.n} SBLGNT word forms stored (imported ${totalWords}).`);
+  const buecher = FILES.map((datei, i) => [datei, i + 1 + BOLLS_OFFSET] as const);
+  const anzahl = pruefeWoerter(db, "sblgnt", buecher, MIN_WOERTER);
+  console.log(`\nDone! ${anzahl} SBLGNT word forms stored (imported ${totalWords}).`);
 
   writeProvenance(db, "download-morph.ts", [digest]);
   commit();

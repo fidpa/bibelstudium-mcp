@@ -24,7 +24,7 @@
  * gehört in kein Repository.
  */
 
-import { mkdirSync, rmSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "fs";
 import { dirname, resolve } from "path";
 
 const ROOT = resolve(dirname(import.meta.path), "..");
@@ -134,8 +134,14 @@ writeFileSync(resolve(STAGE_DIR, "manifest.json"), `${JSON.stringify(manifest, n
 // die einzige Warnung, die ein Nutzer vor dem Herunterladen bekommt.
 const arch = target.replace(/^bun-[^-]+-/, "");
 const outFile = resolve(ROOT, `tmp/bibelstudium-mcp-${pkg.version}-${platform}-${arch}.mcpb`);
+rmSync(outFile, { force: true }); // sonst bestünde die Prüfung unten mit dem Bundle eines früheren Laufs
 console.log("Packing bundle …");
-const pack = Bun.spawnSync(["npx", "--yes", "@anthropic-ai/mcpb@latest", "pack", STAGE_DIR, outFile], {
+// Festgesetzt wie Bun in release.yml, aus demselben Grund: Mit `@latest` gelangte
+// eine neue Fassung ins nächste Bundle, ohne dass jemand darüber entschied, und
+// sie lief in einem Job mit Schreibrecht auf das Repository. Neueste Fassung laut
+// npm am 24.12.2026; bewusst anheben.
+const MCPB = "@anthropic-ai/mcpb@2.1.2";
+const pack = Bun.spawnSync(["npx", "--yes", MCPB, "pack", STAGE_DIR, outFile], {
   stdout: "inherit",
   stderr: "pipe",
 });
@@ -143,8 +149,12 @@ if (pack.exitCode !== 0) {
   console.error(new TextDecoder().decode(pack.stderr));
   console.error(
     "mcpb pack failed. It needs Node/npx on PATH — install Node.js, or run " +
-      `'npx @anthropic-ai/mcpb pack ${STAGE_DIR}' by hand.`
+      `'npx ${MCPB} pack ${STAGE_DIR}' by hand.`
   );
+  process.exit(1);
+}
+if (!existsSync(outFile)) {
+  console.error(`mcpb pack reported success, but ${outFile} does not exist.`);
   process.exit(1);
 }
 

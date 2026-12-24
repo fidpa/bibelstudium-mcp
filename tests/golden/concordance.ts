@@ -15,12 +15,31 @@
  */
 import { buendel, fahre } from "../lib/buendel.ts";
 import { originalBuendel } from "./original.ts";
+import { db } from "../../src/db.ts";
+import { fasseNamenZusammen } from "../../src/handlers/concordance.ts";
 import { MAX_LEMMA_LENGTH } from "../../src/werkzeug-helfer.ts";
 import { check, eq, has, hint, lacks, abschluss } from "../lib/zusicherungen.ts";
 
 export const concordanceBuendel = buendel({
   name: "concordance",
   calls: {
+    konkG26: ["bible_concordance", { strong: "G26", limit: 1 }],
+    konkLemmaGriech: ["bible_concordance", { lemma: "ἀγάπη", limit: 1 }],
+    konkLemmaHebr: ["bible_concordance", { lemma: "רֵאשִׁית", limit: 1 }],
+    // Mehrteilige Namen: Bethlehem steht im WLC auf zwei Zeilen, Merib-Baal in
+    // 1. Chronik 8,34 zweimal hintereinander, Maher-Schalal-Hasch-Bas auf vier,
+    // Nergal-Sarezer auf drei bei zwei Lemmateilen, Immanuel auf zwei bei einem.
+    konkBethlehem: ["bible_concordance", { strong: "H1035", limit: 200 }],
+    konkMeribBaal: ["bible_concordance", { strong: "H4807" }],
+    konkMaher: ["bible_concordance", { strong: "H4122" }],
+    konkNergal: ["bible_concordance", { strong: "H5371" }],
+    konkImmanuel: ["bible_concordance", { strong: "H6005" }],
+    // Dasselbe Wort zweimal hintereinander ist kein Name: „Mose, Mose!"
+    konkMose: ["bible_concordance", { strong: "H4872", limit: 200 }],
+    // Eine Schreibung, vier Wörter: „zu" und „Gott".
+    konkMehrdeutig: ["bible_concordance", { lemma: "אֵל", limit: 1 }],
+    konkWiderspruch: ["bible_concordance", { strong: "G26", lemma: "λόγος", limit: 1 }],
+    konkEinig: ["bible_concordance", { strong: "G26", lemma: "ἀγάπη", limit: 1 }],
     concordanceLongLemma: ["bible_concordance", { lemma: "α".repeat(MAX_LEMMA_LENGTH + 10) }],
     // Alles aufgelistet: kein Kürzungshinweis.
     concordVollstaendig: ["bible_concordance", { strong: "G26", limit: 200 }],
@@ -83,6 +102,64 @@ export const concordanceBuendel = buendel({
     concordLemmaNfd: ["bible_concordance", { lemma: "ἀγάπη".normalize("NFD"), texttyp: "sblgnt", limit: 2 }],
   },
   pruefe({ res }, ctx) {
+    {
+      // Nachgerechnet statt hingeschrieben: verschiedene Verse, nicht Kapitel-
+      // und Versnummern ohne Buch.
+      const verse = (
+        db
+          .query(
+            "SELECT COUNT(DISTINCT book_id || '-' || chapter || '-' || verse) AS n FROM original_words " +
+              "WHERE edition = 'byzantine' AND strong = '26'"
+          )
+          .get() as { n: number }
+      ).n;
+      eq("G26: Zahl der Verse", res.konkG26.json?.verse, verse);
+      check("G26: weniger Verse als Vorkommen", Number(res.konkG26.json?.gesamt) > verse);
+
+      eq("Lemma ἀγάπη: findet seine Nummer", res.konkLemmaGriech.json?.strong, "G26");
+      eq("Lemma ἀγάπη: Umschrift dazu", res.konkLemmaGriech.json?.umschrift, "agápē");
+      eq("Lemma רֵאשִׁית: findet seine Nummer", res.konkLemmaHebr.json?.strong, "H7225");
+      // Nur die Kurzbedeutung stammt hier aus STEPBible, und schon sie verlangt
+      // die Nennung (CC BY 4.0).
+      check("H7225: Kurzbedeutung da, kein Lexikonartikel", "kurzbedeutung" in (res.konkLemmaHebr.json ?? {}) && !("lexikon" in (res.konkLemmaHebr.json ?? {})));
+      const nennungen = (r: typeof res.konkG26) => JSON.stringify(r.json?.quellen ?? []);
+      has("H7225: STEPBible ist genannt", nennungen(res.konkLemmaHebr), "TBESG/TBESH");
+
+      // Gestellt, weil der Bestand den Fall nicht enthält: Zwei Namensteile, die
+      // im Vers nicht nebeneinander stehen, sind zwei Vorkommen.
+      const teil = (word_index: number, surface: string) => ({
+        book_id: 1, chapter: 1, verse: 1, word_index, surface, lemma: "בֵּית לֶחֶם", strong: "1035",
+      });
+      eq("Namensteile nebeneinander: ein Vorkommen", fasseNamenZusammen([teil(3, "בֵּית"), teil(4, "לָחֶם")]).length, 1);
+      eq("Namensteile getrennt: zwei Vorkommen", fasseNamenZusammen([teil(3, "בֵּית"), teil(7, "לָחֶם")]).length, 2);
+
+      for (const [name, r, gesamt] of [
+        ["Bethlehem", res.konkBethlehem, 41],
+        ["Merib-Baal", res.konkMeribBaal, 3],
+        ["Maher-Schalal-Hasch-Bas", res.konkMaher, 2],
+        ["Nergal-Sarezer", res.konkNergal, 3],
+        ["Immanuel", res.konkImmanuel, 2],
+      ] as const) {
+        eq(`${name}: jedes Vorkommen einmal gezählt`, r.json?.gesamt, gesamt);
+        eq(`${name}: so viele stehen in der Liste`, (r.json?.vorkommen as unknown[] | undefined)?.length, gesamt);
+      }
+      const summe = ((res.konkBethlehem.json?.buecher ?? []) as Array<{ anzahl: number }>).reduce((s, b) => s + b.anzahl, 0);
+      eq("Bethlehem: die Bücher ergeben die Summe", summe, 41);
+      const erste = (res.konkBethlehem.json?.vorkommen as Array<{ wort: string }> | undefined)?.[0]?.wort ?? "";
+      eq("Bethlehem: beide Namensteile im Wort", erste.split(" ").length, 2);
+      const mose = (db.query("SELECT COUNT(*) AS n FROM original_words WHERE edition='wlc' AND strong='4872'").get() as { n: number }).n;
+      eq("„Mose, Mose“ bleibt zwei Vorkommen", res.konkMose.json?.gesamt, mose);
+
+      const h = hint(res.konkMehrdeutig.json);
+      has("אֵל: nennt alle vier Einträge", h, "steht für 4 verschiedene Einträge: H413 5510");
+      has("אֵל: darunter Gott mit seiner Zahl", h, "H410 245 (God)");
+      has("אֵל: sagt, wem die Lexikonfelder gelten", h, "die Lexikonfelder gelten H413");
+      lacks("רֵאשִׁית: eindeutig, kein solcher Satz", hint(res.konkLemmaHebr.json), "verschiedene Einträge");
+
+      has("strong und fremdes lemma: sagt es", hint(res.konkWiderspruch.json), "blieb unberücksichtigt");
+      eq("strong und fremdes lemma: gezählt ist strong", res.konkWiderspruch.json?.strong, "G26");
+      lacks("strong und passendes lemma: kein Satz", hint(res.konkEinig.json), "blieb unberücksichtigt");
+    }
     {
       const { concordHebTexttypUnbekannt, concordLimitUeber, concordVorgabe, concordHebTexttyp, concordTexttyp } = res;
       eq("H7225 mit unbekanntem texttyp: kein Fehler", concordHebTexttypUnbekannt.isError, false);

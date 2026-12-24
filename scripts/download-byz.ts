@@ -31,10 +31,19 @@ import { DB_PATH } from "../src/db-path.ts";
 import { holeText, sleep } from "./hole.ts";
 import { alsSkript, berichteGroesse } from "./lauf.ts";
 import { openAtomicDb } from "./atomic-db.ts";
+import { parseStrongsLemmas, pruefeWoerter } from "./lieferung.ts";
 import { createSourceDigest, writeProvenance } from "./provenance.ts";
 
+// Fest auf den Commit des Tags v3.3.4: Mit v4.0.0 (26.11.2026) hat die Quelle ihre
+// Dateien umgezogen, und der Pfad auf dem Hauptzweig antwortet mit 404. Der Stand
+// hier ist byteweise der, den quellen-pruefsummen.json festhält. Die neue Ausgabe
+// ändert laut ihrer README Formcodes; ein Umstieg will eigens geprüft sein.
 const CSV_BASE =
-  "https://raw.githubusercontent.com/byztxt/byzantine-majority-text/master/csv-unicode/strongs/with-parsing";
+  "https://raw.githubusercontent.com/byztxt/byzantine-majority-text/3b2b0806cc8af4144313ea70ec9cf654141e5996/csv-unicode/strongs/with-parsing";
+// Unter diesem Namen steht die Quelle in `provenance` und im Manifest. Er bleibt,
+// damit auch eine vor dem Umzug geladene Datenbank prüfbar ist.
+const CSV_QUELLE =
+  "https://raw.githubusercontent.com/byztxt/byzantine-majority-text/master/csv-unicode/strongs/with-parsing/*.csv";
 const STRONGS_URL =
   "https://raw.githubusercontent.com/openscriptures/strongs/master/greek/strongs-greek-dictionary.js";
 const DELAY_MS = 120;
@@ -50,16 +59,8 @@ const BOOKS: ReadonlyArray<readonly [string, number]> = [
 
 const fetchText = (url: string): Promise<string> => holeText(url);
 
-/** Baut aus dem Open-Scriptures-Wörterbuch eine Abbildung Strong-Nummer → griechisches Lemma. */
-function parseStrongsLemmas(js: string): Map<string, string> {
-  const map = new Map<string, string>();
-  const re = /"G(\d+)":\{[^}]*?"lemma":"([^"]+)"/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(js)) !== null) {
-    map.set(m[1]!, m[2]!);
-  }
-  return map;
-}
+/** Gemessen sind 140 149 Wörter (24.12.2026). */
+const MIN_WOERTER = 135_000;
 
 // Ein Token je Vers hat die Form: WORTFORM  STRONG  {MORPH}
 const TOKEN_RE = /(\S+)\s+(\d+)\s+\{([^}]+)\}/g;
@@ -72,9 +73,9 @@ export async function main(): Promise<void> {
   const dStrongs = createSourceDigest(STRONGS_URL);
   const strongsJs = await fetchText(STRONGS_URL);
   dStrongs.add(strongsJs);
-  const lemmas = parseStrongsLemmas(strongsJs);
+  const lemmas = parseStrongsLemmas(strongsJs, "G");
   console.log(`  ${lemmas.size} Strong's lemmas loaded`);
-  const dCsv = createSourceDigest(`${CSV_BASE}/*.csv`);
+  const dCsv = createSourceDigest(CSV_QUELLE);
 
   const { db, commit, abort } = openAtomicDb(DB_PATH);
   try {
@@ -128,10 +129,8 @@ export async function main(): Promise<void> {
     await sleep(DELAY_MS);
   }
 
-  const count = db.query(
-    "SELECT COUNT(*) as n FROM original_words WHERE edition='byzantine'"
-  ).get() as { n: number };
-  console.log(`\nDone! ${count.n} Byzantine word forms stored (imported ${totalWords}).`);
+  const anzahl = pruefeWoerter(db, "byzantine", BOOKS, MIN_WOERTER);
+  console.log(`\nDone! ${anzahl} Byzantine word forms stored (imported ${totalWords}).`);
 
   writeProvenance(db, "download-byz.ts", [dStrongs, dCsv]);
   commit();

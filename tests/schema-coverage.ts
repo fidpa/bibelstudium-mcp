@@ -18,7 +18,7 @@
  * `test-golden.ts` benennt diesen Fall ausdrücklich.
  *
  * Drei bedingte Felder werden deshalb gezielt angesteuert statt der Schrittweite
- * überlassen: `bezeugung` über die neun NT-Verse ohne TAGNT-Zeile, `fussnoten`
+ * überlassen: `bezeugung` über die 14 NT-Verse ohne TAGNT-Zeile, `fussnoten`
  * über Verse, die eine Fußnote tragen (1134 von 31 171, bei Schrittweite 700
  * sonst im Regelfall kein einziger), und `parallelen` über Verse aus der
  * UBS-Datenbank, je zwölf aus beiden Testamenten, dazu ein Aufruf gegen eine
@@ -143,10 +143,10 @@ const mitParallelen = db
     )
   : [];
 
-// Die neun NT-Verse ohne TAGNT-Zeile: Dort fehlt `bezeugung`, und genau solch
+// Die 14 NT-Verse ohne TAGNT-Zeile, neun davon im Mehrheitstext: Dort fehlt `bezeugung`, und genau solch
 // ein bedingtes Feld übersähe eine Stichprobe mit fester Schrittweite.
 const ohneTagnt = db.query(
-  "SELECT DISTINCT book_id, chapter, verse FROM original_words WHERE edition='byzantine' AND book_id>=40 " +
+  "SELECT DISTINCT book_id, chapter, verse FROM original_words WHERE book_id>=40 " +
     "EXCEPT SELECT DISTINCT book_id, chapter, verse FROM tagnt_words"
 ).all() as Ref[];
 

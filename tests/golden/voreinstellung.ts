@@ -103,11 +103,28 @@ export const voreinstellungUnbekanntBuendel = buendel({
   },
 });
 
+/**
+ * Ein leer gelassenes Feld in Claude Desktop kommt als wörtlicher Platzhalter an
+ * (gemessen 25.07.2026) und muss wie ungesetzt gelten. Der Fall steht hier, weil
+ * auch er eine Umgebungsvariable beim Start betrifft.
+ */
+export const platzhalterPfadBuendel = buendel({
+  name: "platzhalter-pfad",
+  env: { BIBLE_DB_PATH: "${user_config.db_path}" },
+  calls: {
+    platzhalter: ["bible_lookup", { book: "Johannes", chapter: 3, verses: "16", translation: "LUT" }],
+  },
+  pruefe({ res }) {
+    eq("Platzhalter als Datenbankpfad: gilt wie ungesetzt", res.platzhalter.isError, false);
+  },
+});
+
 if (import.meta.main) {
   await fahre([
     voreinstellungBuendel,
     voreinstellungAliasBuendel,
     voreinstellungUnbekanntBuendel,
+    platzhalterPfadBuendel,
   ]);
   abschluss();
 }

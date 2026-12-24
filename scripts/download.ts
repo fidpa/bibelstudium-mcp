@@ -78,9 +78,11 @@ function stripHtml(text: string): string {
  * In der Elberfelder steht zweimal „v 1.:" vor einer anderen Lesart, wo der
  * Apparat sonst „And. l.:", „E. l.:" oder „Viele l.:" setzt (l. = lesen). Die
  * Ziffer 1 steht dort für den Buchstaben l: Das Kürzel ist kein Versverweis,
- * es folgt ein Doppelpunkt und der Wortlaut der Lesart. Eine zweite, von
- * bolls.life unabhängige Digitalisierung (bibelkommentare.de, Elberfelder 1871)
- * führt an beiden Stellen „V.l.:" (geprüft 06.12.2026). Die sechs übrigen
+ * es folgt ein Doppelpunkt und der Wortlaut der Lesart. Die sprachlich
+ * revidierte Elberfelder von bibelkommentare.de (2019) führt an beiden Stellen
+ * „V.l.:"; ein Faksimile des Drucks lag nicht vor (geprüft 06.12.2026). Die
+ * SWORD-Fassung von CrossWire trägt dieselbe Ziffer wie bolls.life und ist
+ * deshalb kein unabhängiger Beleg. Die sechs übrigen
  * „v 1" der Elberfelder sind Versverweise und bleiben, wie sie sind; deshalb
  * ein Eintrag je Vers und keine Ersetzung über den Bestand.
  */
@@ -99,9 +101,10 @@ const KORREKTUREN: ReadonlyArray<{
 /**
  * Wendet die `KORREKTUREN` einer Übersetzung auf den bereinigten Verstext an.
  *
- * Bricht ab, wenn ein Eintrag nicht genau einmal trifft: Hat die Quelle die
- * Stelle berichtigt oder anders gefasst, soll der Lauf das melden, statt die
- * Korrektur still ins Leere gehen zu lassen.
+ * Steht der richtige Wortlaut schon da, hat die Quelle die Stelle selbst
+ * berichtigt: Der Lauf sagt es und geht weiter, sonst bräche bis zum nächsten
+ * Release jeder Erstaufbau ab. Jeder andere Befund bricht ab, denn dann ist die
+ * Stelle anders gefasst, als der Eintrag annimmt.
  */
 function korrigiere(code: TranslationCode, verse: Array<{ book: number; chapter: number; verse: number; text: string }>): number {
   let angewandt = 0;
@@ -111,11 +114,12 @@ function korrigiere(code: TranslationCode, verse: Array<{ book: number; chapter:
     const v = verse.find((x) => x.book === k.buch && x.chapter === k.kapitel && x.verse === k.vers);
     if (!v) throw new Error(`Correction ${ort}: verse not in the export`);
     const treffer = v.text.split(k.falsch).length - 1;
+    if (treffer === 0 && v.text.includes(k.richtig)) {
+      console.log(`Correction ${ort}: already fixed at the source, entry in KORREKTUREN no longer needed`);
+      continue;
+    }
     if (treffer !== 1) {
-      throw new Error(
-        `Correction ${ort}: "${k.falsch}" found ${treffer} times, expected exactly once. ` +
-          `If the source has fixed the passage, remove the entry from KORREKTUREN.`
-      );
+      throw new Error(`Correction ${ort}: "${k.falsch}" found ${treffer} times, expected exactly once.`);
     }
     v.text = v.text.replace(k.falsch, k.richtig);
     angewandt++;
@@ -292,14 +296,25 @@ async function downloadTranslation(code: TranslationCode): Promise<void> {
     })();
 
     const perBook = new Map<number, number>();
+    const kapitel = new Map<number, Set<number>>();
     for (const v of verses) {
       perBook.set(v.book, (perBook.get(v.book) ?? 0) + 1);
+      kapitel.set(v.book, (kapitel.get(v.book) ?? new Set()).add(v.chapter));
     }
     for (const book of books) {
       const n = perBook.get(book.bookid) ?? 0;
       if (n === 0) {
         throw new Error(
           `No verses for "${book.name}" (book ${book.bookid}) in the ${code} export`
+        );
+      }
+      // Gegen die Bücherliste derselben Übersetzung, nicht gegen die Tabelle
+      // `books`: Die stammt von Luther, und Menge zählt Joel und Maleachi
+      // anders. Alle vier Listen passen zu ihrem Export (gemessen 24.12.2026).
+      const gezaehlt = kapitel.get(book.bookid)?.size ?? 0;
+      if (gezaehlt !== book.chapters) {
+        throw new Error(
+          `"${book.name}" has ${gezaehlt} chapters in the ${code} export, its book list says ${book.chapters}`
         );
       }
       console.log(`  ${book.name}: ${n} verses (${book.chapters} chapters)`);

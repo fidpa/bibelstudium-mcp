@@ -57,12 +57,14 @@ läuft ausschließlich beim Datenaufbau.
 | `scripts/aliases.ts` | Deutsche Buchnamen/Abkürzungen → Buch-IDs |
 | `scripts/download*.ts` | Ein Skript je Datenquelle, additiv, atomarer Austausch |
 | `scripts/hole.ts` | Das Abholen für alle Downloads: Wiederholung mit Pause, Zeitgrenze je Versuch, Text, Bytes oder JSON samt Rohtext |
+| `scripts/lieferung.ts` | Prüft, ob eine Lieferung des Grundtextes und der Strong-Wörterbücher vollständig ist, bevor sie den Bestand ersetzt |
 | `scripts/lauf.ts` | Größenmeldung und Skriptstart, gemeinsam für alle Download-Skripte |
 | `scripts/build-fts.ts` | Baut den Volltext-Index neu; nötig nur, wenn er fehlt oder beschädigt ist |
 | `scripts/import-schlachter2000.ts` | Einspielen der Schlachter 2000 aus einer USX-Lieferung. Die Lieferung ist **nicht** Teil dieses Repositories und `bible_setup` kennt das Skript nicht; eine selbst aufgebaute Datenbank führt die Ausgabe darum nie |
 | `scripts/build-mcpb.ts` | Baut das MCPB-Bundle für Claude Desktop. Seine Größe hängt an der Bun-Fassung, mit der kompiliert wird; die veröffentlichten Bundles baut die CI gegen die in `release.yml` benannte Fassung (siehe [docs/ENTSCHEIDUNGEN.md](docs/ENTSCHEIDUNGEN.md)) |
 | `tests/golden/*.ts` | Ein Prüfbündel je Werkzeug, dazu die Fälle, die zu keinem gehören; jedes einzeln lauffähig |
 | `tests/test-http.ts` | Transportverhalten über HTTP (Statuscodes, `Allow`, Origin, Host-Weißliste, Telemetrie); braucht keine Datenbank |
+| `tests/test-aufbau.ts` | Datenaufbau, `bible_setup` und das Verhalten bei beschädigter Datei, gegen ein gestelltes Netz (`tests/lib/gestelltes-netz.ts`); braucht weder Datenbank noch Verbindung |
 | `tests/schema-coverage.ts` | Breitentest: jede Antwort gegen ihr deklariertes `outputSchema` |
 | `mcpb/manifest.json` | Manifest-Quelle des Bundles |
 | `server.json` | Metadaten für die offizielle MCP-Registry. Das Feld `version` trägt hier den Platzhalter `0.0.0`, wie im Bundle-Manifest: Die Version lebt in `package.json` und wird beim Veröffentlichen eingesetzt |
@@ -76,23 +78,24 @@ Zuerst der Typecheck. Er braucht keine Datenbank und ist das, was die CI erzwing
 bun run typecheck
 ```
 
-Dann die Tests. Es gibt kein Test-Framework, und es gibt keine Fixture-Datenbank. Eine erfundene Datenbank kann Bibeldaten nicht überprüfen, deshalb wird gegen den echten Server und die echte Datenbank verifiziert.
+Dann die Tests. Es gibt kein Test-Framework, und es gibt keine Fixture-Datenbank. Eine erfundene Datenbank kann Bibeldaten nicht überprüfen, deshalb wird gegen den echten Server und die echte Datenbank verifiziert. Einzige Ausnahme ist `test:aufbau`: Dort stehen Platzhalter statt Bibeltext, denn geprüft wird der Aufbau und nicht der Inhalt.
 
 ```bash
 bun run test:http     # Transportverhalten über HTTP, braucht KEINE Datenbank
+bun run test:aufbau   # Datenaufbau gegen ein gestelltes Netz, braucht KEINE Datenbank
 bun run test          # Zusicherungen gegen einen frischen Server über stdio
 bun run test:schemas   # jede Antwort gegen ihr deklariertes outputSchema
 ```
 
-`test:http` läuft überall, auch in der CI. Die beiden anderen brauchen eine gebaute Datenbank (`bun run setup`); ohne sie brechen sie ab, und das ist kein Fehler des Codes.
+`test:http` und `test:aufbau` laufen überall, auch in der CI. Die beiden anderen brauchen eine gebaute Datenbank (`bun run setup`); ohne sie brechen sie ab, und das ist kein Fehler des Codes.
 
-`bun run test` fährt 19 Bündel aus 17 Dateien: eines je Werkzeug, dazu die Fälle, die zu keinem gehören. Jedes Bündel ist auch einzeln lauffähig, was beim Suchen hilft:
+`bun run test` fährt 22 Bündel aus 19 Dateien: eines je Werkzeug, dazu die Fälle, die zu keinem gehören. Jedes Bündel ist auch einzeln lauffähig, was beim Suchen hilft:
 
 ```bash
 bun run tests/golden/lookup.ts
 ```
 
-Wer eine Zusicherung ergänzt, hängt sie in das Bündel des betroffenen Werkzeugs und zieht die Mindestzahl in `tests/test-golden.ts` mit; für `tests/test-http.ts` gilt dasselbe mit dem Wächter am Ende der Datei.
+Wer eine Zusicherung ergänzt, hängt sie in das Bündel des betroffenen Werkzeugs und zieht die Mindestzahl in `tests/test-golden.ts` mit; für `tests/test-http.ts` und `tests/test-aufbau.ts` gilt dasselbe mit dem Wächter am Ende der Datei.
 
 Was die Tests nicht abdecken, bleibt Handarbeit:
 

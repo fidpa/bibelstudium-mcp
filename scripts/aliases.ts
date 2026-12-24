@@ -87,7 +87,7 @@ export const BOOK_ALIASES: ReadonlyArray<readonly [alias: string, bookId: number
   ["prediger", 21], ["pred", 21], ["kohelet", 21], ["koh", 21],
 
   // 22. Hohelied
-  ["hohelied", 22], ["hld", 22], ["hl", 22], ["hoheslied", 22],
+  ["hohelied", 22], ["hld", 22], ["hl", 22], ["hoheslied", 22], ["lied", 22],
 
   // 23. Jesaja
   ["jesaja", 23], ["jes", 23], ["isa", 23],

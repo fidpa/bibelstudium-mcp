@@ -34,6 +34,7 @@ import { DB_PATH } from "../src/db-path.ts";
 import { holeText, sleep } from "./hole.ts";
 import { alsSkript, berichteGroesse } from "./lauf.ts";
 import { openAtomicDb } from "./atomic-db.ts";
+import { parseStrongsLemmas, pruefeWoerter } from "./lieferung.ts";
 import { createSourceDigest, writeProvenance } from "./provenance.ts";
 
 const RAW_BASE =
@@ -66,14 +67,8 @@ function primaryStrong(lemma: string): string {
   return m ? m[0] : "";
 }
 
-/** Baut eine Abbildung Strong-Nummer → punktiertes hebräisches Lemma (gleiche Wörterbuchform wie im Griechischen). */
-function parseStrongsLemmas(js: string): Map<string, string> {
-  const map = new Map<string, string>();
-  const re = /"H(\d+)":\{[^}]*?"lemma":"([^"]+)"/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(js)) !== null) map.set(m[1]!, m[2]!);
-  return map;
-}
+/** Gemessen sind 305 507 Wörter (24.12.2026). */
+const MIN_WOERTER = 300_000;
 
 export async function main(): Promise<void> {
   console.log("=== Hebrew OT (WLC / morphhb, edition 'wlc') Download ===");
@@ -83,7 +78,7 @@ export async function main(): Promise<void> {
   const dStrongs = createSourceDigest(STRONGS_URL);
   const strongsJs = await fetchText(STRONGS_URL);
   dStrongs.add(strongsJs);
-  const strongsLemmas = parseStrongsLemmas(strongsJs);
+  const strongsLemmas = parseStrongsLemmas(strongsJs, "H");
   console.log(`  ${strongsLemmas.size} Strong's lemmas loaded`);
   const dXml = createSourceDigest(`${RAW_BASE}/*.xml`);
 
@@ -147,10 +142,8 @@ export async function main(): Promise<void> {
     await sleep(DELAY_MS);
   }
 
-  const count = db.query(
-    "SELECT COUNT(*) as n FROM original_words WHERE edition='wlc'"
-  ).get() as { n: number };
-  console.log(`\nDone! ${count.n} Hebrew/Aramaic word forms stored (imported ${totalWords}).`);
+  const anzahl = pruefeWoerter(db, "wlc", BOOKS, MIN_WOERTER);
+  console.log(`\nDone! ${anzahl} Hebrew/Aramaic word forms stored (imported ${totalWords}).`);
 
   writeProvenance(db, "download-heb.ts", [dStrongs, dXml]);
   commit();

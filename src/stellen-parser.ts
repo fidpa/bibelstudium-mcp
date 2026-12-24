@@ -11,8 +11,8 @@
  * Zwei Dinge unterscheiden diesen Weg von `resolveBook()`:
  *
  * - **Das Buch wird nur über einen exakten Alias aufgelöst**, nie über die
- *   unscharfe Namenssuche. Die führt „Jo" still zu Josua, weil „Josua" das erste
- *   Buch ist, dessen Name „jo" enthält (gemessen 05.12.2026). Im Feld `book`
+ *   Suche am Wortanfang. Die führt „Jo" still zu Josua, weil „Josua" das erste
+ *   Buch ist, dessen Name mit „jo" beginnt (gemessen 05.12.2026). Im Feld `book`
  *   hat das Tradition und bleibt; eine Zeichenkette, die erst zerlegt werden
  *   muss, bekäme dadurch noch eine zweite Gelegenheit, falsch zu treffen.
  * - **Was mehrdeutig ist, wird abgewiesen** und nicht gedeutet: „ff" (wie weit?),
@@ -27,7 +27,14 @@
 
 import type { FehlerKlasse } from "./metriken.ts";
 import { stmtAlias, stmtBooks } from "./db.ts";
-import { MAX_BOOK_LENGTH, MAX_CHAPTER, MAX_VERSE, MAX_VERSE_PARTS, bookNotFoundMessage } from "./werkzeug-helfer.ts";
+import {
+  MAX_BOOK_LENGTH,
+  MAX_CHAPTER,
+  MAX_VERSE,
+  MAX_VERSE_PARTS,
+  bookNotFoundMessage,
+  mitBindestrich,
+} from "./werkzeug-helfer.ts";
 
 // Abgeleitet, nicht gewählt, nach dem Muster von MAX_VERSES_LENGTH: Buchname,
 // ein Leerzeichen, die längste Kapitelzahl, das Komma, dann MAX_VERSE_PARTS
@@ -48,7 +55,7 @@ const stelleOhneKapitel = `Error: 'stelle' names no chapter; give one, like "Ps 
 const stelleMehrereAngaben = `Error: 'stelle' holds exactly one reference; pass several references as separate entries instead of joining them with ';'`;
 const stelleFf = `Error: 'stelle' does not accept "ff", because it leaves open how many verses follow; name the last verse, like "Joh 3,16-21"`;
 const stellePunktStattKomma = `Error: in 'stelle' a dot directly after the chapter is ambiguous; separate chapter and verse with a comma, like "Joh 3,16"`;
-const stelleKapitelgrenze = `Error: 'stelle' must stay within one chapter; a comma after the verses starts a new chapter, and a reference across a chapter boundary is not accepted here. Split it into two entries`;
+const stelleKapitelgrenze = `Error: 'stelle' must stay within one chapter; a second comma or a range of chapters crosses a chapter boundary, which is not accepted here. Split it into one entry per chapter`;
 const stelleKapitelspanne = `Error: 'stelle' must name one chapter, not a range of chapters; split it into one entry per chapter`;
 const stelleVersteilUnlesbar = `Error: the verse part of 'stelle' must be verse numbers joined by '.' or '-', like "16", "16-18", "16.18" or "16f"`;
 const stelleKapitelGrenzwert = `Error: the chapter in 'stelle' must be between 1 and ${MAX_CHAPTER}`;
@@ -121,7 +128,7 @@ const BUCHNAMEN = new Map(stmtBooks.all().map((b) => [b.name.toLowerCase(), b.bo
  * einem vollständigen Namen nur dieses eine Buch trifft.
  */
 export function findeBuch(buch: string): { name: string; bookId: number } | null {
-  const klein = buch.toLowerCase().replace(/\s+/g, " ").trim();
+  const klein = buch.normalize("NFC").toLowerCase().replace(/\s+/g, " ").trim();
   const ohnePunkt = klein.replace(/\.$/, "");
   const kandidaten = [klein, ohnePunkt];
   const m = /^([1-5])\s*\.?\s*(.+)$/.exec(ohnePunkt);
@@ -171,9 +178,8 @@ function leseVersteil(teil: string): { verses: string; teilvers: boolean } | { e
 export function parseStellenangabe(roh: unknown): GeparsteStelle | { error: string; klasse: FehlerKlasse } {
   if (typeof roh !== "string") return { error: stelleNotAString, klasse: "eingabe" };
   if (roh.length > MAX_STELLE_LENGTH) return { error: stelleTooLong, klasse: "eingabe" };
-  // Halbgeviert- und Geviertstrich als Bis-Strich; ein Punkt am Ende ist das
-  // Satzende, aus dem die Angabe kopiert wurde.
-  const s = roh.replace(/[–—]/g, "-").replace(/\s+/g, " ").trim().replace(/\.$/, "");
+  // Ein Punkt am Ende ist das Satzende, aus dem die Angabe kopiert wurde.
+  const s = mitBindestrich(roh.normalize("NFC")).replace(/\s+/g, " ").trim().replace(/\.$/, "");
   if (s === "") return { error: stelleLeer, klasse: "eingabe" };
   if (s.includes(";")) return { error: stelleMehrereAngaben, klasse: "eingabe" };
 
@@ -193,7 +199,15 @@ export function parseStellenangabe(roh: unknown): GeparsteStelle | { error: stri
     return { error: stelleOhneKapitel, klasse: "eingabe" };
   }
   if (/ff\b/i.test(rest)) return { error: stelleFf, klasse: "eingabe" };
-  if (/^\d+\s*\.\s*\d/.test(rest)) return { error: stellePunktStattKomma, klasse: "eingabe" };
+  // Bei einem Buch mit einem Kapitel ist „Jud 4.5" eindeutig die Liste der Verse
+  // 4 und 5, und der Rat zum Komma führte zu Kapitel 4. Nur „Jud 1.5" kann beides
+  // meinen.
+  if ((einkapitelig ? /^1\s*\.\s*\d/ : /^\d+\s*\.\s*\d/).test(rest)) {
+    return { error: stellePunktStattKomma, klasse: "eingabe" };
+  }
+  // „1-2,4a" beginnt mit einer Kapitelspanne; die Meldung zum Versteil nannte
+  // eine Bedingung, die nicht verletzt war.
+  if (/^\d+\s*-\s*\d+\s*[,:]/.test(rest)) return { error: stelleKapitelgrenze, klasse: "eingabe" };
 
   const kv = /^(\d+)\s*[,:]\s*(.+)$/.exec(rest);
   if (kv) {

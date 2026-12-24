@@ -84,7 +84,7 @@
     },
     {
       "name": "bible_setup",
-      "description": "Lädt die Bibeldaten einmalig herunter, wenn noch keine vorhanden sind. Nur auf ausdrückliche Bestätigung."
+      "description": "Lädt die Bibeldaten einmalig herunter, wenn noch keine vorhanden sind, und holt einzelne fehlende Bestandteile nach. Nur auf ausdrückliche Bestätigung."
     }
   ],
   "prompts": [

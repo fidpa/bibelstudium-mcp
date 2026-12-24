@@ -28,6 +28,18 @@ const OVERLONG_NAME = "J".repeat(MAX_BOOK_LENGTH + 10);
 export const searchBuendel = buendel({
   name: "search",
   calls: {
+    // Zwischen Vorgabe (10) und Obergrenze (50): Nur hier zeigt sich, ob die
+    // gewöhnliche Kürzung gemeldet wird.
+    sucheZwanzig: ["bible_search", { query: "Hirte", translation: "LUT" }],
+    sucheLimitNull: ["bible_search", { query: "Hirte", translation: "LUT", limit: 0 }],
+    sucheVerteilung: ["bible_search", { query: "Gnade", translation: "LUT", limit: 1 }],
+    suchePhrasePraefix: ["bible_search", { query: '"Gnade um Gna*"', translation: "LUT" }],
+    sucheDeutscheZeichen: ["bible_search", { query: "„Gnade um Gnade“", translation: "LUT" }],
+    sucheSternInnen: ["bible_search", { query: '"Gna* um Gnade"', translation: "LUT" }],
+    sucheNfd: ["bible_search", { query: "führte".normalize("NFD"), translation: "LUT", limit: 1 }],
+    sucheNfc: ["bible_search", { query: "führte".normalize("NFC"), translation: "LUT", limit: 1 }],
+    sucheImBuch: ["bible_search", { query: "und", book: "Psalm", translation: "LUT", limit: 2 }],
+    sucheImBuchMax: ["bible_search", { query: "und", book: "Psalm", translation: "LUT", limit: 50 }],
     searchLieb: ["bible_search", { query: "lieb*", book: "1Joh" }],
     searchLongBook: ["bible_search", { query: "Gnade", book: OVERLONG_NAME }],
     searchQueryZahl: ["bible_search", { query: 123 }],
@@ -81,6 +93,32 @@ export const searchBuendel = buendel({
     searchBuchZahl: ["bible_search", { query: "Gnade", book: 123 }],
   },
   pruefe({ res }, ctx) {
+    {
+      eq("Hirte: 20 Treffer", res.sucheZwanzig.json?.treffer, 20);
+      has("Hirte: die Kürzung auf die Vorgabe steht da", hint(res.sucheZwanzig.json), "Nur die ersten 10 von 20 Treffern");
+      eq("limit 0: ein Treffer, nicht keiner", (res.sucheLimitNull.json?.verse as unknown[] | undefined)?.length, 1);
+      has("limit 0: und die Kürzung steht da", hint(res.sucheLimitNull.json), "Nur die ersten 1 von 20");
+
+      const verteilung = (res.sucheVerteilung.json?.verteilung ?? []) as Array<{ treffer: number; vorkommen: number }>;
+      const treffer = Number(res.sucheVerteilung.json?.treffer);
+      const vorkommen = Number(res.sucheVerteilung.json?.vorkommen_gesamt);
+      check("Gnade: mehr Vorkommen als Verse", vorkommen > treffer, `${vorkommen} gegen ${treffer}`);
+      eq("Gnade: die Verteilung ergibt die Vorkommen", verteilung.reduce((s, b) => s + b.vorkommen, 0), vorkommen);
+      eq("Gnade: die Verteilung ergibt die Treffer", verteilung.reduce((s, b) => s + b.treffer, 0), treffer);
+
+      eq("Phrase mit offenem Ende: findet Joh 1,16", res.suchePhrasePraefix.json?.treffer, 1);
+      eq("deutsche Anführungszeichen: eine Phrase", res.sucheDeutscheZeichen.json?.treffer, 1);
+      eq("Stern mitten in der Phrase: kein Treffer", res.sucheSternInnen.json?.treffer, 0);
+      has("Stern mitten in der Phrase: sagt, dass er entfiel", hint(res.sucheSternInnen.json), "blieb unberücksichtigt");
+      lacks("Phrase mit offenem Ende: kein solcher Satz", hint(res.suchePhrasePraefix.json), "blieb unberücksichtigt");
+      check("führte: es gibt Treffer", Number(res.sucheNfc.json?.treffer) > 0);
+      eq("führte: zerlegter Umlaut findet dasselbe", res.sucheNfd.json?.treffer, res.sucheNfc.json?.treffer);
+
+      for (const [name, r] of [["limit 2", res.sucheImBuch], ["limit 50", res.sucheImBuchMax]] as const) {
+        lacks(`Suche im Buch, ${name}: rät nicht zum Einschränken auf ein Buch`, hint(r.json), "auf ein Buch");
+        has(`Suche im Buch, ${name}: nennt einen gehbaren Weg`, hint(r.json), "den Suchausdruck verengen");
+      }
+    }
     {
       const stellen = (r: typeof res.searchMelchisedek) =>
         ((r.json?.verse ?? []) as Array<Record<string, unknown>>).map((v) => String(v["stelle"]));

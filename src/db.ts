@@ -23,6 +23,7 @@
  * eine Abfrage sucht, sucht sie über die Tabelle, aus der sie liest.
  */
 import { Database } from "bun:sqlite";
+import { existsSync } from "fs";
 import { DB_PATH } from "./db-path.ts";
 
 // --- Setup: Datenbankverbindung und Bestandsprüfung ------------------------
@@ -84,17 +85,67 @@ function databaseProblem(candidate: Database): string | null {
   if (verseCount === 0) {
     return "Die Datenbank enthält keine Verse.";
   }
+  // Je Tabelle, die der Start unten liest, eine Zeile: Eine beschädigte Seite
+  // wirft dann hier, wo sie gefangen wird, und nicht auf Modulebene, wo sie den
+  // Prozess beendete (gemessen 24.12.2026). Das trifft die Wurzelseiten, nicht
+  // jede Seite; mehr leistete nur ein quick_check.
+  for (const t of ["books", "provenance", "original_words", "verses_fts"]) {
+    if (tables.has(t)) candidate.query(`SELECT * FROM ${t} LIMIT 1`).get();
+  }
   return null;
+}
+
+/** Der SQLite-Code eines Fehlers (`SQLITE_CORRUPT`), oder null, wenn es keiner ist. */
+function sqliteCode(fehler: unknown): string | null {
+  if (!(fehler instanceof Error) || fehler.name !== "SQLiteError") return null;
+  const code = (fehler as { code?: unknown }).code;
+  return typeof code === "string" ? code : "SQLITE_ERROR";
+}
+
+const MELDEPAUSE_MS = 10 * 60 * 1000;
+const zuletztGemeldet = new Map<string, number>();
+
+/**
+ * Schreibt einen Datenbankfehler zur Laufzeit ins Protokoll; andere Fehler nicht.
+ *
+ * Ohne die Zeile ging der Grund allein an den Aufrufer, und der Betrieb sah nur
+ * einen steigenden Zähler (gemessen 24.12.2026). Geschrieben wird der Code und
+ * nicht die Meldung, denn die kann einen Suchausdruck enthalten. Je Code
+ * höchstens eine Zeile in zehn Minuten, damit kein Aufrufer das Journal füllt;
+ * die Zahl der Codes ist durch SQLite begrenzt.
+ */
+export function meldeDatenbankfehler(fehler: unknown): void {
+  const code = sqliteCode(fehler);
+  if (code === null) return;
+  const jetzt = Date.now();
+  if (jetzt - (zuletztGemeldet.get(code) ?? -Infinity) < MELDEPAUSE_MS) return;
+  zuletztGemeldet.set(code, jetzt);
+  console.error(`Fehler beim Zugriff auf die Datenbank: ${code}`);
 }
 
 export let db: Database;
 export let dataMissing: string | null = null;
+/**
+ * Warum eine vorhandene Datei nicht taugt: `beschaedigt` (kein oder ein
+ * kaputtes SQLite-Format) oder `unlesbar` (Rechte, Sperre). Null, wenn die Datei
+ * fehlt oder taugt. Der Unterschied trägt: Eine beschädigte Datei darf ein
+ * Neuaufbau beiseitelegen, eine unlesbare kann gesund sein.
+ */
+export let dateiSchaden: "beschaedigt" | "unlesbar" | null = null;
 try {
   // Kein WAL-Pragma: Die Datenbank wird nur gelesen, und WAL-Sidecar-Dateien
   // ließen sich manipulieren. Das Download-Skript setzt vor dem Schließen einen
   // WAL-Checkpoint, die Datenbank ist damit selbstgenügsam.
   const candidate = new Database(DB_PATH, { readonly: true });
-  const problem = databaseProblem(candidate);
+  let problem: string | null;
+  try {
+    problem = databaseProblem(candidate);
+  } catch (error) {
+    // Geschlossen, weil bible_setup eine beschädigte Datei umbenennt; unter
+    // Windows ginge das mit einem offenen Leser nicht.
+    candidate.close();
+    throw error;
+  }
   if (problem === null) {
     db = candidate;
     console.error(`Bible DB loaded: ${DB_PATH}`);
@@ -105,9 +156,19 @@ try {
     console.error(`${problem} Erwartet unter: ${DB_PATH}`);
   }
 } catch (error) {
-  dataMissing = "Es ist noch keine Bibeldatenbank vorhanden.";
   db = emptyDatabase();
-  console.error(`No Bible database at ${DB_PATH}: ${error}`);
+  if (!existsSync(DB_PATH)) {
+    dataMissing = "Es ist noch keine Bibeldatenbank vorhanden.";
+    console.error(`No Bible database at ${DB_PATH}: ${error}`);
+  } else {
+    const code = sqliteCode(error);
+    dateiSchaden = code === "SQLITE_NOTADB" || code?.startsWith("SQLITE_CORRUPT") ? "beschaedigt" : "unlesbar";
+    dataMissing =
+      dateiSchaden === "beschaedigt"
+        ? "Die Bibeldatenbank ist beschädigt und lässt sich nicht lesen."
+        : "Die Bibeldatenbank ist vorhanden, lässt sich aber nicht öffnen (Zugriffsrechte prüfen).";
+    console.error(`Bible database at ${DB_PATH} is not usable: ${error}`);
+  }
 }
 
 /**
@@ -231,7 +292,7 @@ export const stmtBookName = db.prepare<{ name: string }, [number]>(
 );
 
 export const stmtBookByName = db.prepare<{ book_id: number }, [string]>(
-  "SELECT book_id FROM books WHERE name LIKE ? ESCAPE '\\' COLLATE NOCASE ORDER BY book_id LIMIT 1"
+  "SELECT book_id FROM books WHERE ' ' || name LIKE '% ' || ? || '%' ESCAPE '\\' COLLATE NOCASE ORDER BY book_id LIMIT 1"
 );
 
 // Die ganze Tabelle, für die Ressource `bible://buecher`. `chapters` führt das
@@ -365,22 +426,28 @@ export const stmtOriginalVerse = hasOriginal
     )
   : null;
 
+/** Eine Zeile der Konkordanz. `word_index` gehört dazu, weil hebräische Namen
+ *  auf mehreren benachbarten Zeilen stehen (`fasseNamenZusammen`). */
+export interface KonkordanzZeile {
+  book_id: number;
+  chapter: number;
+  verse: number;
+  word_index: number;
+  surface: string;
+  lemma: string;
+  strong: string;
+}
+
 export const stmtConcordStrong = hasOriginal
-  ? db.prepare<
-      { book_id: number; chapter: number; verse: number; surface: string; lemma: string; strong: string },
-      [string, string]
-    >(
-      "SELECT book_id, chapter, verse, surface, lemma, strong FROM original_words " +
+  ? db.prepare<KonkordanzZeile, [string, string]>(
+      "SELECT book_id, chapter, verse, word_index, surface, lemma, strong FROM original_words " +
         "WHERE edition = ? AND strong = ? ORDER BY book_id, chapter, verse, word_index"
     )
   : null;
 
 export const stmtConcordLemma = hasOriginal
-  ? db.prepare<
-      { book_id: number; chapter: number; verse: number; surface: string; lemma: string; strong: string },
-      [string, string]
-    >(
-      "SELECT book_id, chapter, verse, surface, lemma, strong FROM original_words " +
+  ? db.prepare<KonkordanzZeile, [string, string]>(
+      "SELECT book_id, chapter, verse, word_index, surface, lemma, strong FROM original_words " +
         "WHERE edition = ? AND lemma = ? ORDER BY book_id, chapter, verse, word_index"
     )
   : null;

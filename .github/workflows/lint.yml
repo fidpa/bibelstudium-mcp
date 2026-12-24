@@ -208,6 +208,13 @@ jobs:
           rm -f data/bible.db
           bun run test:http
 
+      - name: Building, repairing and refusing a database (test:aufbau)
+        run: |
+          # Brings its own data and its own network: every download is answered
+          # by tests/lib/gestelltes-netz.ts, so the step neither needs a
+          # database nor reaches an external source.
+          bun run test:aufbau
+
   yaml:
     name: YAML (yamllint)
     runs-on: ubuntu-latest

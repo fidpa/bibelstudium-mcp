@@ -28,6 +28,32 @@ const eintraege = (j: Json | null): Eintrag[] => (j?.stellen ?? []) as Eintrag[]
 export const lookupManyBuendel = buendel({
   name: "lookup-many",
   calls: {
+    // Angaben, die bis zum 24.12.2026 still oder mit der falschen Begründung
+    // beantwortet wurden.
+    nachgezogen: ["bible_lookup_many", {
+      translation: "LUT",
+      stellen: [
+        { stelle: "Joh 3,16-17a" }, // 1: Teilvers am zweiten Vers
+        { stelle: "Joh 3,35-40" }, // 2: vier Verse gibt es nicht
+        { stelle: "Jud 4.5" }, // 3: Verse eines einkapiteligen Buchs
+        { stelle: "Jud 1.5" }, // 4: dort weiter mehrdeutig
+        { stelle: "1. Mose 1-2,4a" }, // 5: Kapitelspanne
+        { stelle: "Joh 3,16\u201118" }, // 6: geschützter Bindestrich
+        { stelle: "Röm 8,28".normalize("NFD") }, // 7
+        { stelle: "Tob 3,1" }, // 8: apokryph, nicht „Hiob"
+        { stelle: "1 Thes 1,1" }, // 9: nicht „Hesekiel"
+        { stelle: "3. Esra 1,1" }, // 10
+        { book: "Joh", chapter: 3, verses: "", verse: 16 }, // 11: leeres Feld
+        { stelle: "Joh 3,16", translation: "constructor" }, // 12
+        { book: "Bar", chapter: 3, verses: "9" }, // 13: nicht „Offenbarung"
+        { book: " ", chapter: 1, verses: "1" }, // 14: nicht 1. Mose
+        { book: "Esra 3", chapter: 3, verses: "1" }, // 15: kanonisch
+        { book: "Joh", chapter: 3, verses: "16–18" }, // 16: Halbgeviertstrich
+        { book: "Kor", chapter: 13, verses: "13" }, // 17: die unscharfe Suche bleibt
+      ],
+    }],
+    // Verse, die die Grenze zurückhält, gibt es: Sie dürfen nicht als fehlend gelten.
+    grenzeFehltNicht: ["bible_lookup", { book: "Ps", chapter: 119, verses: "1-176", translation: "SCH" }],
     // Zwei Ausgaben, zwei Kapitel mit abweichender Zählung, zwei Fehlgriffe.
     vielGemischt: ["bible_lookup_many", {
       translation: "LUT",
@@ -121,6 +147,31 @@ export const lookupManyBuendel = buendel({
     }],
   },
   pruefe({ res }) {
+    {
+      const s = (res.nachgezogen.json?.stellen ?? []) as Array<{ reference?: string; fehler?: string }>;
+      const h = hint(res.nachgezogen.json);
+      has("Teilvers am Ende der Spanne: gesagt", h, "Zu Eintrag 1: Ein Teilvers");
+      eq("fehlende Verse: die vorhandenen kommen", s[1]?.reference, "Johannes 3,35-36");
+      has("fehlende Verse: genannt", h, "Zu Eintrag 2: Die Verse 37-40 führt diese Ausgabe (Luther 1912)");
+      eq("„Jud 4.5“: die Verse 4 und 5", s[2]?.reference, "Judas 1,4-5");
+      has("„Jud 1.5“: bleibt abgewiesen", s[3]?.fehler ?? "", "a dot directly after the chapter is ambiguous");
+      has("„1-2,4a“: nennt die Kapitelgrenze", s[4]?.fehler ?? "", "must stay within one chapter");
+      eq("geschützter Bindestrich: eine Spanne", s[5]?.reference, "Johannes 3,16-18");
+      eq("zerlegter Umlaut im Buchnamen", s[6]?.reference, "Römer 8,28");
+      has("Tob: apokryph", s[7]?.fehler ?? "", "apokryphen");
+      has("1 Thes: der richtige Vorschlag", s[8]?.fehler ?? "", 'Am nächsten kommt "1 Thessalonicher"');
+      has("3. Esra: apokryph", s[9]?.fehler ?? "", "gehört zu den apokryphen");
+      eq("leeres verses mit verse: der eine Vers", s[10]?.reference, "Johannes 3,16");
+      has("constructor: unbekannte Ausgabe, kein Absturz", s[11]?.fehler ?? "", "Unknown translation");
+      has("Bar: apokryph, nicht Offenbarung", s[12]?.fehler ?? "", "gehört zu den apokryphen");
+      check("Leerraum als Buch: abgewiesen", s[13]?.fehler !== undefined && s[13]?.reference === undefined);
+      lacks("Esra 3: gilt nicht als apokryph", s[14]?.fehler ?? "", "gehört zu den apokryphen");
+      has("Esra 3: der richtige Vorschlag", s[14]?.fehler ?? "", 'Am nächsten kommt "Esra"');
+      eq("Halbgeviertstrich in verses: eine Spanne", s[15]?.reference, "Johannes 3,16-18");
+      eq("Kor: weiter 1. Korinther", s[16]?.reference, "1 Korinther 13,13");
+      check("Ps 119: die Grenze greift", res.grenzeFehltNicht.json?.gekuerzt !== undefined);
+      lacks("Ps 119: zurückgehaltene Verse gelten nicht als fehlend", hint(res.grenzeFehltNicht.json), "in diesem Kapitel nicht");
+    }
     const { vielGemischt, einzelJoh316, vielGrenze, vielZweiAusgaben } = res;
 
     // --- gemischter Abruf ---

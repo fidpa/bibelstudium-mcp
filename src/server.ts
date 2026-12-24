@@ -45,7 +45,9 @@ import type {
   GetPromptRequest,
   ReadResourceRequest,
 } from "@modelcontextprotocol/sdk/types.js";
+import { renameSync } from "fs";
 import packageJson from "../package.json";
+import type { SetupReport, SetupStepId } from "../scripts/setup.ts";
 import { DB_PATH } from "./db-path.ts";
 import {
   WERKZEUG_NAMEN,
@@ -68,6 +70,8 @@ import {
   bookCount,
   dataFetchedAt,
   dataMissing,
+  dateiSchaden,
+  meldeDatenbankfehler,
   hasFts,
   hasStepCols,
   hasStrongDefs,
@@ -596,7 +600,9 @@ const ORIGINAL_OUTPUT = {
  *  erweitert.
  *  `parallelen` steht nur, wo die UBS-Datenbank eine Gruppe zu diesem Vers
  *  führt: bei 5687 der 29 364 Verse mit Verweisen (gemessen 22.08.2026), und
- *  gar nicht, solange download-parallels.ts nicht gelaufen ist. Innerhalb einer
+ *  gar nicht, solange download-parallels.ts nicht gelaufen ist.
+ *  `verweise[].zaehlung_abweichend` steht nur, wo die Ausgabe das Zielkapitel
+ *  anders zählt als OpenBible. Innerhalb einer
  *  Stelle ist `zaehlung_abweichend` bedingt (nur im Alten Testament, und nur
  *  wenn der hebräische Grundtext geladen ist), `text` und `verse_einzeln` wie
  *  bei den Verweisen.
@@ -632,6 +638,14 @@ const CROSSREFS_OUTPUT = {
               "Absent once the edition's verbatim quota for this response is used up, and " +
               "absent for every later entry; also absent when the target verse is missing " +
               "from this translation. `stelle` and `votes` are always there.",
+          },
+          zaehlung_abweichend: {
+            type: "boolean",
+            description:
+              "Present and true only where the requested edition has a different verse count " +
+              "for this chapter than the numbering the source uses, so `text` may be a " +
+              "neighbour of the verse meant. Absence is not a clearance: chapters of equal " +
+              "length can still be numbered differently.",
           },
           verse_einzeln: {
             type: "array",
@@ -1201,8 +1215,8 @@ const SETUP_ANNOTATIONS = {
 
 const handleListTools = async () => ({
   tools: [
-    // Nur angeboten, solange die Daten fehlen, und niemals über HTTP: Steht die
-    // Datenbank erst, hat dieses Werkzeug nichts anzubieten, und eine sichtbare
+    // Nur angeboten, solange etwas fehlt, und niemals über HTTP: Ist die
+    // Datenbank vollständig, hat dieses Werkzeug nichts anzubieten, und eine sichtbare
     // Aktion „Datenbank aufbauen" lädt ein Modell dazu ein, bereits geglückte
     // Downloads erneut anzustoßen. An einem HTTP-Endpunkt darf es gar nicht
     // erscheinen, siehe HTTP_MODE.
@@ -1214,7 +1228,7 @@ const handleListTools = async () => ({
     // brächte nichts ein und schüfe eine zweite Gestalt, die mitzupflegen wäre.
     // Deshalb liefert es sein Ergebnis auch weiterhin unmittelbar statt über
     // jsonResult().
-    ...(dataMissing !== null && !HTTP_MODE
+    ...(setupHatZuTun() && !HTTP_MODE
       ? [
           {
             name: "bible_setup",
@@ -1223,6 +1237,7 @@ const handleListTools = async () => ({
               "Download the Bible data this server needs. The database is not shipped with " +
               "the server and has to be built once from the original sources; it takes about " +
               "a minute and needs an internet connection. " +
+              "If the database exists but some parts are missing, only those are loaded. " +
               "Call this only after the user has explicitly agreed to start the download: " +
               "ask first, then pass bestaetigung=true. Without that flag the tool only " +
               "reports what would be downloaded.",
@@ -1990,9 +2005,13 @@ function requireData(): void {
     HTTP_MODE
       ? `${dataMissing} Dieser Endpunkt hat derzeit keine Bibeldaten. Das lässt sich ` +
           "nur serverseitig beheben; ein erneuter Abruf hilft nicht."
+      : nachgeladen.size > 0
+      ? NEUSTART_NOETIG
+      : dateiSchaden === "unlesbar"
+      ? dataMissing
       : `${dataMissing} Dieser Server bringt die Bibeldaten nicht mit. Über das ` +
-          "Werkzeug bible_setup lassen sie sich einmalig laden; danach ist die " +
-          "Ressource abrufbar."
+          "Werkzeug bible_setup lassen sie sich einmalig laden; nach einem Neustart " +
+          "ist die Ressource abrufbar."
   );
 }
 
@@ -2262,6 +2281,16 @@ function grundtextPayload(
 
 // --- Ressourcen: lesen -----------------------------------------------------
 const handleReadResource = async (request: ReadResourceRequest) => {
+  try {
+    return await leseRessource(request);
+  } catch (fehler) {
+    // Wie in `handleCallTool`: Den Grund bekommt sonst nur der Aufrufer.
+    meldeDatenbankfehler(fehler);
+    throw fehler;
+  }
+};
+
+const leseRessource = async (request: ReadResourceRequest) => {
   const uri = request.params.uri;
   requireData();
 
@@ -2342,6 +2371,81 @@ const handleReadResource = async (request: ReadResourceRequest) => {
 };
 
 // --- bible_setup: die Datenbank aus dem Server heraus aufbauen -------------
+
+let laufenderAufbau: Promise<SetupReport> | null = null;
+
+/** Welche Setup-Schritte beim Start schon in der Datenbank standen. */
+const BEIM_START_VORHANDEN: Readonly<Record<SetupStepId, boolean>> = {
+  verses: (Object.keys(TRANSLATIONS) as TranslationCode[])
+    .filter((c) => TRANSLATIONS[c].quelle === "bolls")
+    .every((c) => availableTranslations.has(c)),
+  byzantine: availableEditions.has("byzantine"),
+  sblgnt: availableEditions.has("sblgnt"),
+  tr: availableEditions.has("tr"),
+  wlc: availableEditions.has("wlc"),
+  crossrefs: hasXrefs,
+  parallels: hasParallels,
+  tagnt: hasTagnt,
+  lexicon: hasStrongDefs,
+};
+
+/**
+ * Was bible_setup in diesem Prozess schon geschrieben hat. Gelesen werden die
+ * Daten erst nach einem Neustart (siehe Kopf von db.ts); bis dahin schickten
+ * alle Lesewerkzeuge den Nutzer ein zweites Mal in den Download (gemessen
+ * 24.12.2026). Ein erneuter Aufruf lädt nur, was hier noch fehlt.
+ */
+const nachgeladen = new Set<SetupStepId>();
+const fehltNoch = (id: SetupStepId): boolean => !BEIM_START_VORHANDEN[id] && !nachgeladen.has(id);
+const setupHatZuTun = (): boolean => (Object.keys(BEIM_START_VORHANDEN) as SetupStepId[]).some(fehltNoch);
+
+const NEUSTART_NOETIG =
+  "Die Bibeldaten sind geladen, dieser Server liest sie aber erst nach einem Neustart. Bitte " +
+  "Claude Desktop einmal vollständig beenden und neu starten; dafür ist kein weiterer Download " +
+  "nötig. Beantworte die Bibelfrage bis dahin nicht aus dem Gedächtnis.";
+
+/**
+ * Benennt eine beschädigte Datenbankdatei um, damit der Aufbau leer beginnt.
+ *
+ * Jeder Download startet sonst von einer Kopie der vorhandenen Datei und
+ * scheiterte an ihr bei jedem Versuch (gemessen 24.12.2026). Umbenannt und nicht
+ * gelöscht, weil sie eine Ausgabe enthalten kann, die kein Download
+ * wiederbringt. Ob sie noch beschädigt ist, sagt die Marke vom Start; nach dem
+ * ersten Umbenennen gilt sie nicht mehr.
+ */
+let beiseitegelegt = false;
+function legeBeschaedigteDateiBeiseite(): void {
+  if (dateiSchaden !== "beschaedigt" || beiseitegelegt) return;
+  const ziel = `${DB_PATH}.beschaedigt-${new Date().toISOString().replace(/[:.]/g, "-")}`;
+  renameSync(DB_PATH, ziel);
+  beiseitegelegt = true;
+  console.error(`Beschädigte Datenbank umbenannt in: ${ziel}`);
+}
+
+async function baueAuf(
+  runSetup: (melde: (label: string, i: number, total: number) => void) => Promise<SetupReport>
+): Promise<SetupReport> {
+  console.error("bible_setup: starting download");
+  // Die Download-Skripte melden ihren Fortschritt mit console.log, was auf einer
+  // Konsole richtig und hier verhängnisvoll ist: Auf stdout liegt der
+  // JSON-RPC-Strom, und eine einzige verirrte Zeile lässt den Client den Server
+  // für kaputt halten. Gemessen: Der erste End-to-End-Lauf dieses Werkzeugs
+  // lieferte einen unparsbaren Strom. Für die Dauer umgebogen, statt jede
+  // Logzeile in acht Skripten umzuschreiben, die auch eigenständig laufen.
+  const consoleLog = console.log;
+  console.log = console.error;
+  try {
+    legeBeschaedigteDateiBeiseite();
+    const report = await runSetup((label, i, total) => {
+      console.error(`bible_setup [${i}/${total}] ${label}`);
+    });
+    for (const s of report.steps) if (s.ok) nachgeladen.add(s.id);
+    return report;
+  } finally {
+    console.log = consoleLog;
+  }
+}
+
 /**
  * Durch ein ausdrückliches Bestätigungsflag gesichert, statt beim ersten
  * Gebrauch loszulaufen.
@@ -2364,9 +2468,9 @@ async function handleSetup(args: { bestaetigung?: unknown }) {
     );
   }
 
-  if (dataMissing === null) {
+  if (dateiSchaden === "unlesbar") {
     return errorResult(
-      "Die Datenbank ist bereits vorhanden und vollständig. Es gibt nichts einzurichten.",
+      `${dataMissing} Neu geladen wird deshalb nichts: Die Datei kann in Ordnung sein.`,
       "betrieb"
     );
   }
@@ -2375,41 +2479,50 @@ async function handleSetup(args: { bestaetigung?: unknown }) {
   // herein, und ein Server, der seine Daten schon hat, soll sie nie laden.
   const { runSetup, SETUP_STEPS } = await import("../scripts/setup.ts");
 
+  // Nur was fehlt. Steht die Datenbank schon, ist auch der erste Schritt keine
+  // Voraussetzung mehr: Sein Ausfall darf die übrigen nicht aufhalten.
+  const schritte = SETUP_STEPS.filter((s) => fehltNoch(s.id)).map((s) =>
+    dataMissing === null ? { ...s, required: false } : s
+  );
+  if (schritte.length === 0) {
+    return errorResult(
+      nachgeladen.size > 0
+        ? NEUSTART_NOETIG
+        : "Die Datenbank ist bereits vorhanden und vollständig. Es gibt nichts einzurichten.",
+      "betrieb"
+    );
+  }
+  const alles = schritte.length === SETUP_STEPS.length;
+
   if (args.bestaetigung !== true) {
     const plan = {
       status: "bestaetigung_erforderlich",
-      grund: dataMissing,
+      grund: alles && dataMissing !== null ? dataMissing : "Der Datenbank fehlen einzelne Bestandteile.",
       erklaerung:
-        "Die Bibeldaten werden nicht mitgeliefert und müssen einmalig von den " +
-        "Originalquellen geladen werden. Frage die Nutzerin oder den Nutzer, ob der " +
+        (alles
+          ? "Die Bibeldaten werden nicht mitgeliefert und müssen einmalig von den " +
+            "Originalquellen geladen werden. "
+          : "Geladen werden nur die unten genannten Schritte; vorhandene Daten bleiben. ") +
+        "Frage die Nutzerin oder den Nutzer, ob der " +
         "Download jetzt starten soll, und rufe dieses Werkzeug danach mit " +
         "bestaetigung=true erneut auf.",
-      dauer: "etwa eine halbe Minute",
+      dauer: alles ? "etwa eine halbe Minute" : "höchstens etwa eine halbe Minute",
       voraussetzung: "Internetverbindung",
-      umfang_mb: 145,
-      schritte: SETUP_STEPS.map((s) => ({ schritt: s.label, liefert: s.provides })),
+      ...(alles ? { umfang_mb: 145 } : {}),
+      schritte: schritte.map((s) => ({ schritt: s.label, liefert: s.provides })),
       ziel: DB_PATH,
     };
     return { content: [{ type: "text" as const, text: JSON.stringify(plan, null, 2) }] };
   }
 
-  console.error("bible_setup: starting download");
-  // Die Download-Skripte melden ihren Fortschritt mit console.log, was auf einer
-  // Konsole richtig und hier verhängnisvoll ist: Auf stdout liegt der
-  // JSON-RPC-Strom, und eine einzige verirrte Zeile lässt den Client den Server
-  // für kaputt halten. Gemessen: Der erste End-to-End-Lauf dieses Werkzeugs
-  // lieferte einen unparsbaren Strom. Für die Dauer umgebogen, statt jede
-  // Logzeile in acht Skripten umzuschreiben, die auch eigenständig laufen.
-  const consoleLog = console.log;
-  console.log = console.error;
-  let report;
-  try {
-    report = await runSetup((label, i, total) => {
-      console.error(`bible_setup [${i}/${total}] ${label}`);
-    });
-  } finally {
-    console.log = consoleLog;
-  }
+  // Ein Aufbau je Prozess: Ein zweiter Aufruf, etwa die Wiederholung nach einem
+  // Zeitlimit des Clients, wartet auf den laufenden und bekommt dessen Bericht.
+  // Nebeneinander benutzten beide dieselbe Arbeitskopie (ihr Name trägt nur die
+  // PID), und Grundtext-Editionen fehlten danach (gemessen 24.12.2026).
+  laufenderAufbau ??= baueAuf((melde) => runSetup(melde, schritte)).finally(() => {
+    laufenderAufbau = null;
+  });
+  const report = await laufenderAufbau;
 
   const fehlgeschlagen = report.steps.filter((s) => !s.ok);
   const gelungen = report.steps.filter((s) => s.ok).map((s) => s.label);
@@ -2417,17 +2530,27 @@ async function handleSetup(args: { bestaetigung?: unknown }) {
   if (report.aborted) {
     return errorResult(
       `Der Aufbau ist fehlgeschlagen: ${fehlgeschlagen[0]?.error ?? "unbekannter Fehler"}\n\n` +
-        "Ohne die deutschen Übersetzungen entsteht keine Datenbank, deshalb wurden die " +
-        "weiteren Schritte übersprungen. Die vorhandenen Daten sind unverändert geblieben. " +
-        "Häufigste Ursache ist eine fehlende Internetverbindung; ein erneuter Aufruf " +
-        "beginnt von vorn.",
+        "Gescheitert ist der erste Schritt, die deutschen Übersetzungen; die weiteren Schritte " +
+        "wurden deshalb übersprungen. Ausgaben, die davor schon fertig geladen waren, bleiben " +
+        "erhalten. Nennt die Meldung oben eine Verbindung oder einen HTTP-Status, liegt es am " +
+        "Netz oder an der Quelle; ein erneuter Aufruf beginnt von vorn.",
+      "betrieb"
+    );
+  }
+
+  // Beim Nachladen kann alles scheitern; dann gibt es nichts, wofür sich ein
+  // Neustart lohnte.
+  if (gelungen.length === 0) {
+    return errorResult(
+      `Keiner der fehlenden Bestandteile ließ sich laden: ${fehlgeschlagen.map((s) => `${s.label} (${s.error})`).join(", ")}. ` +
+        (nachgeladen.size > 0 ? NEUSTART_NOETIG : "Die vorhandenen Daten sind unverändert."),
       "betrieb"
     );
   }
 
   // Ein Neustart ist nötig, weil die Verbindung und ihre vorbereiteten Statements
-  // an die leere Datenbank im Speicher gebunden sind, mit der dieser Prozess
-  // gestartet ist.
+  // an die Datei gebunden sind, mit der dieser Prozess gestartet ist: an die leere
+  // Datenbank im Speicher oder an die Fassung vor dem Tausch.
   const result = {
     status: report.complete ? "fertig" : "teilweise_fertig",
     dauer_sekunden: Math.round(report.seconds),
@@ -2441,8 +2564,8 @@ async function handleSetup(args: { bestaetigung?: unknown }) {
             nachholen_mit: s.command,
           })),
           hinweis_unvollstaendig:
-            "Die übrigen Daten sind vollständig geladen und nutzbar. Die fehlgeschlagenen " +
-            "Schritte lassen sich einzeln nachholen, ohne alles neu zu laden.",
+            "Die übrigen Daten sind vollständig geladen und nutzbar. Ein erneuter Aufruf dieses " +
+            "Werkzeugs, jetzt oder nach dem Neustart, lädt nur die fehlgeschlagenen Schritte.",
         }
       : {}),
     naechster_schritt:
@@ -2572,7 +2695,7 @@ function handleServerInfo() {
         }
       : {}),
     ...(dataFetchedAt !== null ? { daten_stand: dataFetchedAt } : {}),
-    ...(dataMissing !== null ? { hinweis: dataMissing } : {}),
+    ...(dataMissing !== null ? { hinweis: nachgeladen.size > 0 ? NEUSTART_NOETIG : dataMissing } : {}),
   };
   return jsonResult(result);
 }
@@ -2624,6 +2747,11 @@ const dispatchCallTool = async (request: CallToolRequest): Promise<CallToolResul
             "Stelle nachschlagen. Das lässt sich nur serverseitig beheben; ein erneuter " +
             "Aufruf hilft nicht. Beantworte die Bibelfrage nicht aus dem Gedächtnis, " +
             "sondern sage, dass der Bibelserver derzeit keine Daten hat."
+        : nachgeladen.size > 0
+        ? NEUSTART_NOETIG
+        : dateiSchaden === "unlesbar"
+        ? `${dataMissing} Das lässt sich nur auf diesem Rechner beheben, ein Download hilft ` +
+            "nicht. Beantworte die Bibelfrage nicht aus dem Gedächtnis."
         : `${dataMissing} Dieser Server bringt die Bibeldaten nicht mit, sie werden einmalig ` +
             "von den Originalquellen geladen (etwa eine halbe Minute, Internetverbindung nötig).\n\n" +
             "Frage die Nutzerin oder den Nutzer, ob der Download jetzt starten soll, und rufe " +
@@ -2761,6 +2889,7 @@ const handleCallTool = async (request: CallToolRequest): Promise<CallToolResult>
       fehler !== null &&
       typeof (fehler as { code?: unknown }).code === "number";
     zaehleWerkzeug(name, abgewiesen ? "abgewiesen" : "ausnahme");
+    meldeDatenbankfehler(fehler);
     throw fehler;
   }
 };
@@ -2870,7 +2999,9 @@ async function main(): Promise<void> {
     if (dataMissing === null) {
       console.log(`Es liegt bereits eine Datenbank unter ${DB_PATH}. Sie wird neu aufgebaut.`);
     }
-    const { runSetup } = await import("../scripts/setup.ts");
+    if (dateiSchaden === "unlesbar") throw new Error(`${dataMissing} (${DB_PATH})`);
+    legeBeschaedigteDateiBeiseite();
+    const { exitCode, runSetup } = await import("../scripts/setup.ts");
     const report = await runSetup((label, i, total) => {
       console.log(`[${i}/${total}] ${label}`);
     });
@@ -2881,9 +3012,10 @@ async function main(): Promise<void> {
     console.log(`Ziel: ${DB_PATH}`);
     if (report.aborted) {
       console.error("Abgebrochen: ohne die Übersetzungen gibt es keine Datenbank.");
-      process.exit(1);
+    } else if (!report.complete) {
+      console.error("Unvollständig: Die mit FEHL markierten Schritte fehlen, alles übrige ist nutzbar.");
     }
-    return;
+    process.exit(exitCode(report));
   }
 
   const portRaw = process.env["MCP_HTTP_PORT"];

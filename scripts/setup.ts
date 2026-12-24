@@ -33,8 +33,21 @@ import { main as downloadTagnt } from "./download-tagnt.ts";
 import { main as downloadLexicon } from "./download-lexicon.ts";
 
 /** Was ein Schritt beiträgt, und was fehlt, wenn er scheitert. */
+/** Als Union, damit `fehlendeBestandteile` in server.ts zu jedem Schritt ein
+ *  Bestandsmerkmal nennen muss; ein neuer Schritt ohne eines ist ein Typfehler. */
+export type SetupStepId =
+  | "verses"
+  | "byzantine"
+  | "sblgnt"
+  | "tr"
+  | "wlc"
+  | "crossrefs"
+  | "parallels"
+  | "tagnt"
+  | "lexicon";
+
 export interface SetupStep {
-  readonly id: string;
+  readonly id: SetupStepId;
   readonly label: string;
   /** Erforderliche Schritte brechen den Lauf ab, optionale vermerken nur ihr Scheitern. */
   readonly required: boolean;
@@ -120,7 +133,7 @@ export const SETUP_STEPS: readonly SetupStep[] = [
 ] as const;
 
 export interface StepResult {
-  readonly id: string;
+  readonly id: SetupStepId;
   readonly label: string;
   readonly ok: boolean;
   readonly seconds: number;
@@ -136,6 +149,16 @@ export interface SetupReport {
   readonly aborted: boolean;
   readonly steps: readonly StepResult[];
   readonly seconds: number;
+}
+
+/**
+ * Der Rückgabewert eines Aufbaus über die Kommandozeile: 1 heißt, es gibt keine
+ * nutzbare Datenbank, 2, dass einzelne Quellen ausfielen. Mit 0 hielte eine
+ * Befehlskette den lückenhaften Bestand für vollständig.
+ */
+export function exitCode(report: SetupReport): 0 | 1 | 2 {
+  if (report.aborted) return 1;
+  return report.complete ? 0 : 2;
 }
 
 function describeError(error: unknown): string {
@@ -220,6 +243,8 @@ if (import.meta.main) {
 
   if (report.aborted) {
     console.error("\nAbgebrochen: ohne die Übersetzungen gibt es keine Datenbank.");
-    process.exit(1);
+  } else if (!report.complete) {
+    console.error("\nUnvollständig: Die mit FEHL markierten Schritte fehlen, alles übrige ist nutzbar.");
   }
+  process.exit(exitCode(report));
 }

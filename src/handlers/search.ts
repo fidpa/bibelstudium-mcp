@@ -57,26 +57,45 @@ export const SEARCH_LIMIT: LimitGrenzen = { vorgabe: 10, max: 50 };
 /**
  * Formt freie Eingabe in einen unbedenklichen FTS5-MATCH-Ausdruck um.
  * Zitierte Abschnitte werden zu Phrasen, nackte Wörter mit UND verknüpft, und
- * ein angehängtes `*` macht aus einem Wort eine Präfixsuche. Liefert null, wenn
- * kein durchsuchbares Token übrig bleibt.
+ * ein angehängtes `*` macht aus einem Wort eine Präfixsuche; am Ende einer
+ * Phrase, vor oder hinter dem Anführungszeichen, gilt es ihrem letzten Wort.
+ * Liefert null, wenn kein durchsuchbares Token übrig bleibt.
+ *
+ * `sternUebergangen` sagt, dass ein `*` an einer Stelle stand, an der FTS5 keine
+ * Präfixsuche kennt. Bis zum 24.12.2026 fiel es überall in einer Phrase still
+ * weg: „Gnade um Gna*" ergab null Treffer statt einem, und der Hinweis riet zur
+ * Präfixsuche. NFC und die Anführungszeichen aus demselben Grund: Ein zerlegter
+ * Umlaut zerfiel in zwei Wörter („führte" 0 statt 171 Verse), und „…" galt als
+ * UND-Suche.
  */
-function buildFtsQuery(input: string): string | null {
+export function buildFtsQuery(input: string): { match: string; sternUebergangen: boolean } | null {
   const terms: string[] = [];
-  const parts = input.split('"');
+  const parts = input.normalize("NFC").replace(/[„“”‟«»]/g, '"').split('"');
+  let sterne = 0;
   for (let i = 0; i < parts.length; i++) {
     const seg = parts[i]!;
     if (i % 2 === 1) {
       // innerhalb von Anführungszeichen: eine Phrase
       const words = seg.match(/[\p{L}\p{N}]+/gu) ?? [];
-      if (words.length > 0) terms.push(`"${words.join(" ")}"`);
+      if (words.length === 0) continue;
+      const innen = /[\p{L}\p{N}]\*\s*$/u.test(seg);
+      const aussen = parts[i + 1]?.startsWith("*") ?? false;
+      sterne += Number(innen) + Number(aussen);
+      terms.push(`"${words.join(" ")}"${innen || aussen ? " *" : ""}`);
     } else {
       for (const m of seg.matchAll(/([\p{L}\p{N}]+)(\*)?/gu)) {
+        if (m[2]) sterne++;
         terms.push(m[2] ? `"${m[1]}" *` : `"${m[1]}"`);
       }
     }
   }
-  return terms.length > 0 ? terms.join(" ") : null;
+  if (terms.length === 0) return null;
+  return { match: terms.join(" "), sternUebergangen: input.split("*").length - 1 > sterne };
 }
+
+const STERN_HINWEIS =
+  "Ein '*' im Suchausdruck blieb unberücksichtigt: Es wirkt nur direkt hinter einem Wort oder am " +
+  "Ende einer Phrase.";
 
 /**
  * Bedient das Werkzeug `bible_search`: Volltextsuche über die Verse einer
@@ -128,10 +147,11 @@ export function handleSearch(args: {
   if (query.length > MAX_QUERY_LENGTH) {
     return errorResult(queryTooLong, "eingabe");
   }
-  const match = buildFtsQuery(query);
-  if (match === null) {
+  const ausdruck = buildFtsQuery(query);
+  if (ausdruck === null) {
     return errorResult("Error: 'query' enthält kein durchsuchbares Wort.", "eingabe");
   }
+  const { match, sternUebergangen } = ausdruck;
   const limit = clampLimit(args.limit, SEARCH_LIMIT);
   const budget = verseBudget(translation);
 
@@ -181,7 +201,8 @@ export function handleSearch(args: {
         `Keine Treffer für "${query}"${bookId !== null ? ` in ${getBookDisplayName(bookId)}` : ""} ` +
         `(${TRANSLATIONS[translation].name}). ` +
         "Gesucht wird nach exakten Wortformen: Beugungen mitdenken oder Präfixsuche " +
-        'nutzen (z. B. "lieb*").',
+        'nutzen (z. B. "lieb*").' +
+        (sternUebergangen ? ` ${STERN_HINWEIS}` : ""),
       quellen: quellen(translationQuelle(translation)),
     });
   }
@@ -263,13 +284,17 @@ export function handleSearch(args: {
   if (grenzHinweis !== null) {
     hinweise.push(grenzHinweis);
   }
+  if (sternUebergangen) hinweise.push(STERN_HINWEIS);
   if (total > rows.length) {
     // Der Ausweg muss einer sein, den der Aufrufer gehen kann. Steht `limit`
-    // schon auf der Obergrenze, ist Erhöhen keiner mehr.
+    // schon auf der Obergrenze, ist Erhöhen keiner mehr, und wer schon in einem
+    // Buch sucht, kann nicht auf eines einschränken.
+    const enger = bookId === null ? "auf ein Buch einschränken" : "den Suchausdruck verengen";
     const ausweg =
-      rows.length >= SEARCH_LIMIT.max
-        ? `mehr als ${SEARCH_LIMIT.max} listet dieses Werkzeug je Abruf nicht; auf ein Buch einschränken oder den Suchausdruck verengen`
-        : "limit erhöhen oder auf ein Buch einschränken";
+      rows.length < SEARCH_LIMIT.max
+        ? `limit erhöhen oder ${enger}`
+        : `mehr als ${SEARCH_LIMIT.max} listet dieses Werkzeug je Abruf nicht; ${enger}` +
+          (bookId === null ? " oder den Suchausdruck verengen" : "");
     hinweise.push(
       `Nur die ersten ${rows.length} von ${total} Treffern gelistet (${ausweg}).`
     );
@@ -301,7 +326,8 @@ export function handleSearch(args: {
       `Ab ${OCCURRENCE_SCAN_LIMIT} Treffern werden die Vorkommen nicht ausgezählt: ` +
         "'vorkommen_gesamt' und 'verteilung' fehlen deshalb hier, weil nicht gezählt wurde, " +
         "nicht weil es nichts zu zählen gäbe. Diese Zahlen nicht schätzen. Wer sie braucht, " +
-        `schränkt mit 'book' auf ein Buch ein oder verengt den Suchbegriff; gezählt wird ` +
+        (bookId === null ? "schränkt mit 'book' auf ein Buch ein oder verengt" : "verengt") +
+        ` den Suchbegriff; gezählt wird ` +
         `dann wie alle Zahlen hier für ${TRANSLATIONS[translation].name}.`
     );
   }

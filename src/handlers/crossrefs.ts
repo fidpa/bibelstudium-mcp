@@ -18,6 +18,7 @@
  */
 
 import {
+  availableTranslations,
   stmtKapitelLaenge,
   stmtParallelGroups,
   stmtParallelMembers,
@@ -28,7 +29,7 @@ import {
   stmtXrefsCount,
 } from "../db.ts";
 import { DATASET_QUELLEN, quellen, translationQuelle } from "../editions.ts";
-import { TRANSLATIONS } from "../translations.ts";
+import { TRANSLATIONS, type TranslationCode } from "../translations.ts";
 import {
   gekuerztFeld,
   teilBudget,
@@ -111,6 +112,59 @@ function zaehlungWeichtAb(
   return hebr !== eigene;
 }
 
+/**
+ * Eine geladene Ausgabe, die zählt wie OpenBible, oder null.
+ *
+ * Alle 344 781 Verweisziele gibt es unter ihrer Nummer in Luther 1912, und die
+ * Schlachter 1951 hat in jedem Kapitel dieselbe Verszahl wie Luther. In Menge
+ * und Schlachter 2000 liegen dagegen rund 9,5 % der Ziele in einem Kapitel
+ * anderer Länge, vor allem in den Psalmen (gemessen 24.12.2026).
+ */
+const ZAEHLT_WIE_QUELLE: TranslationCode | null =
+  (["LUT", "SCH"] as const).find((c) => availableTranslations.has(c)) ?? null;
+
+/**
+ * Ob diese Ausgabe ein Kapitel anders zählt als die Quelle der Querverweise;
+ * null, wenn keine Ausgabe zum Vergleich geladen ist.
+ *
+ * Verglichen wird die Kapitellänge, wie bei den Parallelstellen. Ein Kapitel
+ * mit gleicher Länge und verschobenem Inhalt (Hiob 39) bleibt unerkannt; eine
+ * geschätzte Zuordnung von Vers zu Vers wäre schlimmer als diese Lücke
+ * (docs/ENTSCHEIDUNGEN.md). Führt nur eine der beiden das Kapitel, zählen sie
+ * verschieden.
+ */
+function zaehltAndersAlsQuelle(bookId: number, chapter: number, translation: string): boolean | null {
+  if (ZAEHLT_WIE_QUELLE === null) return null;
+  if (translation === ZAEHLT_WIE_QUELLE) return false;
+  const quelle = stmtKapitelLaenge.get(ZAEHLT_WIE_QUELLE, bookId, chapter)?.n ?? null;
+  const eigene = stmtKapitelLaenge.get(translation, bookId, chapter)?.n ?? null;
+  return quelle !== eigene;
+}
+
+/**
+ * Die Sätze zur abgefragten Stelle selbst, für Verweise und Parallelstellen
+ * getrennt: Beide Quellen zählen, und zwar verschieden, und die Nummer des
+ * Aufrufers stammt aus seiner Ausgabe. Sie stehen auch ohne Fund da: Joel 2,28
+ * in Luther hat eine Parallelgruppe, nur liegt sie unter der hebräischen 3,1.
+ */
+function abfrageZaehlung(bookId: number, chapter: number, translation: TranslationCode): string[] {
+  const ausgabe = `Diese Ausgabe (${TRANSLATIONS[translation].name}) zählt das abgefragte Kapitel anders als`;
+  const saetze: string[] = [];
+  if (stmtXrefs && zaehltAndersAlsQuelle(bookId, chapter, translation) === true) {
+    saetze.push(
+      `${ausgabe} die Quelle der Querverweise: Die Verweise des gemeinten Verses können bei ` +
+        "einem Nachbarvers stehen."
+    );
+  }
+  if (stmtParallelGroups && zaehlungWeichtAb(bookId, chapter, translation) === true) {
+    saetze.push(
+      `${ausgabe} die hebräische Bibel, nach der die Parallelstellen geordnet sind: Sie können zu ` +
+        "einem Nachbarvers gehören oder hier fehlen."
+    );
+  }
+  return saetze;
+}
+
 /** Die Stellenangabe eines Mitglieds. Mehrere Abschnitte werden mit Punkt
  *  verkettet, wie es die deutsche Zitierform tut ("2Kor 8,9.13-15"). */
 function parallelStelle(mitglied: ParallelMitglied): string {
@@ -140,15 +194,16 @@ function sammleParallelen(
   mitText: number;
   stellen: number;
   texte: string[];
-  zaehlungBeruehrt: boolean;
+  /** Je Mitglied im Alten Testament das Ergebnis von `zaehlungWeichtAb`. */
+  zaehlung: Array<boolean | null>;
 } {
   const gruppen: Array<Record<string, unknown>> = [];
   const texte: string[] = [];
   let mitText = 0;
   let stellen = 0;
-  let zaehlungBeruehrt = false;
+  const zaehlung: Array<boolean | null> = [];
   if (stmtParallelGroups === null || stmtParallelMembers === null) {
-    return { gruppen, mitText, stellen, texte, zaehlungBeruehrt };
+    return { gruppen, mitText, stellen, texte, zaehlung };
   }
 
   for (const g of stmtParallelGroups.all(bookId, chapter, verse, verse)) {
@@ -180,8 +235,8 @@ function sammleParallelen(
 
     const stellenListe = andere.map((m) => {
       stellen++;
-      if (m.bookId <= 39) zaehlungBeruehrt = true;
       const abweichend = zaehlungWeichtAb(m.bookId, m.spans[0]!.chapter, translation);
+      if (m.bookId <= 39) zaehlung.push(abweichend);
 
       // Erst holen, dann bewilligen, wie bei den Verweisen: Ein Mitglied, dessen
       // Verse diese Ausgabe gar nicht führt, soll kein Budget verbrauchen.
@@ -211,7 +266,29 @@ function sammleParallelen(
 
     gruppen.push({ stellen: stellenListe });
   }
-  return { gruppen, mitText, stellen, texte, zaehlungBeruehrt };
+  return { gruppen, mitText, stellen, texte, zaehlung };
+}
+
+/**
+ * Der Vorbehalt zu den Parallelstellen im Alten Testament. Er steht auch ohne
+ * eine einzige Marke da, denn gleiche Verszahl beweist keine gleiche Zählung.
+ * Dass diese Ausgabe anders zählt, sagt er nur, wo es gemessen ist: Menge und
+ * Schlachter 2000 weichen in 1 bzw. 4 von 929 AT-Kapiteln ab, und bis zum
+ * 24.12.2026 warnte er auch dort vor richtigen Angaben.
+ */
+function parallelVorbehalt(zaehlung: ReadonlyArray<boolean | null>): string | null {
+  if (zaehlung.length === 0) return null;
+  const befund = zaehlung.includes(true)
+    ? "Wo 'zaehlung_abweichend' steht, zählt diese Ausgabe das Kapitel anders, und die " +
+      "aufgelöste Stellenangabe kann um Verse verschoben sein"
+    : zaehlung.includes(null)
+      ? "Ob diese Ausgabe ebenso zählt, ließ sich hier nicht prüfen; die aufgelöste " +
+        "Stellenangabe kann um Verse verschoben sein"
+      : "Die Verszahl der Kapitel stimmt mit dieser Ausgabe überein";
+  return (
+    "Die Parallelstellen im Alten Testament sind nach der Zählung der hebräischen Bibel " +
+    `angegeben. ${befund}; maßgeblich ist 'locator', die Referenz im Wortlaut der Quelle.`
+  );
 }
 
 /**
@@ -299,11 +376,15 @@ export function handleCrossrefs(args: {
       ...stellenangabe(bookId, chapter, verse),
       gesamt: 0,
       verweise: [],
-      hinweis: `Keine Querverweise für ${stelle} gefunden.`,
+      hinweis: [
+        `Keine Querverweise für ${stelle} gefunden.`,
+        ...abfrageZaehlung(bookId, chapter, translation),
+      ].join(" "),
       quellen: quellen(DATASET_QUELLEN.crossrefs),
     });
   }
 
+  let ohneVers = 0;
   const verweise = rows.map((r) => {
     const bookName = getBookDisplayName(r.to_book);
     const sameChapter = r.to_chapter === r.to_chapter_end;
@@ -351,7 +432,9 @@ export function handleCrossrefs(args: {
       // Findet sich kein Vers, fehlt das Feld, statt leer dazustehen. Ein leerer
       // String war nie eine Aussage: Er sagte weder, dass es den Vers in dieser
       // Übersetzung nicht gibt, noch sonst etwas, und seit die Grenze dasselbe
-      // Feld weglassen kann, stünden zwei Bedeutungen nebeneinander.
+      // Feld weglassen kann, stünden zwei Bedeutungen nebeneinander. Welche der
+      // beiden vorliegt, sagt der `hinweis` über die Zahl `ohneVers`.
+      if (verses.length === 0) ohneVers++;
       if (verses.length > 0 && budget.nimmGanz(verses.length)) {
         text = verses
           .map((v) => (span > 1 ? `${v.verse} ${stripHtml(v.text)}` : stripHtml(v.text)))
@@ -374,6 +457,7 @@ export function handleCrossrefs(args: {
       // Erst holen, dann bewilligen: Umgekehrt verbrauchte ein Ziel ohne
       // gefundenen Vers Budget, das kein Wortlaut aufbraucht.
       const v = stmtVerse.get(translation, r.to_book, r.to_chapter, r.to_verse);
+      if (!v) ohneVers++;
       if (v && budget.nimmGanz(1)) {
         text = `${stripHtml(v.text)}${markerAbschnitt(r.to_chapter_end, r.to_verse_end)}`;
         // Kapitelübergreifend gibt es nur den ersten Vers und gar kein
@@ -386,6 +470,9 @@ export function handleCrossrefs(args: {
     return {
       stelle,
       votes: r.votes,
+      ...(zaehltAndersAlsQuelle(r.to_book, r.to_chapter, translation) === true
+        ? { zaehlung_abweichend: true }
+        : {}),
       ...(text !== null ? { text } : {}),
       ...(einzeln !== null ? { verse_einzeln: einzeln } : {}),
       ...(abschnittGekuerzt !== null ? { abschnitt_gekuerzt: abschnittGekuerzt } : {}),
@@ -405,6 +492,7 @@ export function handleCrossrefs(args: {
   // Satz unten nennt beide Zahlen. Ohne ihn sah eine auf 10 von 62 gekürzte
   // Antwort vollständig aus.
   const gesamt = stmtXrefsCount?.get(bookId, chapter, verse)?.n ?? verweise.length;
+  const verschoben = verweise.filter((v) => "zaehlung_abweichend" in v).length;
   const hinweise = [
     gesamt > verweise.length
       ? `Nur die ${verweise.length} bestbewerteten von ${gesamt} Verweisen gelistet` +
@@ -420,15 +508,23 @@ export function handleCrossrefs(args: {
         ? { parallelenMitText: parallel.mitText, parallelenGesamt: parallel.stellen }
         : {}),
     }),
-    // Der Vorbehalt steht auch dann, wenn kein einziges Mitglied
-    // `zaehlung_abweichend` trägt: Die Flagge setzt voraus, dass der hebräische
-    // Grundtext geladen ist, und ihre Abwesenheit ist keine Entwarnung.
-    parallel.zaehlungBeruehrt
-      ? "Die Parallelstellen im Alten Testament sind nach der Zählung der " +
-        "hebräischen Bibel angegeben, diese Ausgabe zählt anders. Die " +
-        "aufgelöste Stellenangabe kann deshalb um Verse verschoben sein; " +
-        "maßgeblich ist 'locator', die Referenz im Wortlaut der Quelle."
+    ...abfrageZaehlung(bookId, chapter, translation),
+    // Vor den Parallelstellen, weil es mehr Antworten trifft: Mit der
+    // Schlachter 2000 enthält rund jede vierte mindestens ein verschobenes Ziel
+    // (Schätzung über Wortüberlappung, 24.12.2026).
+    verschoben > 0
+      ? `Bei ${verschoben} von ${verweise.length} Verweisen ('zaehlung_abweichend') zählt diese ` +
+        "Ausgabe das Kapitel anders als die Quelle: 'stelle' ist die Angabe der Quelle, und der " +
+        "Text darunter kann ein Nachbarvers des gemeinten sein. Vor dem Zitieren prüfen" +
+        (ZAEHLT_WIE_QUELLE !== null ? `; ${TRANSLATIONS[ZAEHLT_WIE_QUELLE].name} zählt wie die Quelle.` : ".")
       : null,
+    ohneVers > 0
+      ? `Unter der Versnummer von ${ohneVers} der Verweise führt diese Ausgabe keinen Vers; dort fehlt 'text'.`
+      : null,
+    ZAEHLT_WIE_QUELLE === null && rows.length > 0
+      ? "Ob diese Ausgabe zählt wie die Quelle der Querverweise, ließ sich hier nicht prüfen."
+      : null,
+    parallelVorbehalt(parallel.zaehlung),
     nennungHinweis(translation),
     ...bracketHints(texte),
   ].filter((h): h is string => h !== null);

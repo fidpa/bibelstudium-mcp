@@ -40,6 +40,7 @@ import {
   stmtVerseNotes,
   stmtVerseRange,
   stmtVerses,
+  stmtWlcKapitelLaenge,
 } from "./db.ts";
 import {
   EDITION_META,
@@ -309,14 +310,19 @@ export const EFFECTIVE_DEFAULT_TRANSLATION: TranslationCode = ((): TranslationCo
 
 // --- Buchauflösung und „nicht gefunden"-Meldungen (alle Werkzeuge) ---------
 export function resolveBook(book: string): number | null {
-  const normalized = book.trim().toLowerCase();
+  // NFC, weil Namen aus Dateinamen und PDF-Kopien zerlegte Umlaute tragen: „Röm"
+  // wurde sonst abgewiesen, mit dem Vorschlag „Römer" (gemessen 24.12.2026).
+  const normalized = book.normalize("NFC").trim().toLowerCase();
+  if (normalized === "") return null;
 
   // Zuerst den genauen Alias versuchen
   const aliasResult = stmtAlias.get(normalized);
   if (aliasResult) return aliasResult.book_id;
 
-  // Dann unscharf über die vollen Buchnamen (LIKE '%suche%')
-  const nameResult = stmtBookByName.get(`%${escapeLike(normalized)}%`);
+  // Dann über die vollen Buchnamen, nur am Anfang eines Wortes: „Bar" (Baruch)
+  // steckt in „Offen-bar-ung", „Ga" in „Hag-ga-i", und beide kamen als Wortlaut
+  // des falschen Buchs zurück (gemessen 24.12.2026).
+  const nameResult = stmtBookByName.get(escapeLike(normalized));
   if (nameResult) return nameResult.book_id;
 
   return null;
@@ -391,9 +397,11 @@ let aliasCache: Array<{ alias: string; book_id: number }> | null = null;
 // wurde bis zum 06.08.2026 nicht erkannt, obwohl die Meldung ihn selbst
 // aufzählt; „weisheit salomos" allein griff nur bei der langen Form. Die Grenze
 // hält „Weisheitssprüche" draußen, das aus demselben Grund wie „zusatz" nicht
-// hierher gehört.
+// hierher gehört. Die Kürzel gelten nur als ganzer Name, und die Ziffer von
+// „3. Esra" steht voran: „Esra 3" ist das kanonische Buch mit dem Kapitel im
+// falschen Feld (24.12.2026).
 const APOKRYPHEN =
-  /\b(tobit|tobias|judit|sirach|ecclesiasticus|weisheit\b|baruch|makkab|manasse|esra\s*[34]|susanna|bel und|asarja|zus(a|ä)tze?\s+zu\s+(daniel|est(h)?er))/i;
+  /\b(tobit|tobias|judit|sirach|ecclesiasticus|weisheit\b|baruch|makkab|manasse|[34]\s*\.?\s*esra?\b|susanna|bel und|asarja|zus(a|ä)tze?\s+zu\s+(daniel|est(h)?er))|^\s*([1-4]\s*\.?\s*)?(tob|jdt|makk|weish|sir|bar)\.?\s*$/i;
 
 /** Levenshtein-Distanz, gedeckelt: Nur kleine Distanzen sind hier von Belang. */
 function editDistance(a: string, b: string): number {
@@ -423,7 +431,7 @@ function editDistance(a: string, b: string): number {
  * sonst beantwortet die Antwort still ein anderes Buch als das erfragte.
  */
 function suggestBook(book: string): string | null {
-  const q = book.trim().toLowerCase();
+  const q = book.normalize("NFC").trim().toLowerCase();
   if (q.length < 3) return null;
   aliasCache ??= db.query("SELECT alias, book_id FROM aliases").all() as Array<{
     alias: string;
@@ -434,7 +442,9 @@ function suggestBook(book: string): string | null {
   for (const row of aliasCache) {
     if (row.alias.length < 3) continue;
     let score: number;
-    if (q.includes(row.alias)) {
+    // Nur am Wortanfang: „hes" steckt in „1 thess", und Thessalonicher bekam
+    // Hesekiel vorgeschlagen (24.12.2026).
+    if (` ${q}`.replace(/[^\p{L}\p{N}]/gu, " ").includes(` ${row.alias}`)) {
       score = 100 - row.alias.length; // der längste enthaltene Alias gewinnt
     } else {
       // Eine Distanz von 2 sagt nur bei längeren Namen etwas: Bei einem Alias aus
@@ -537,7 +547,7 @@ export const verseKeineSpanne = `Error: this tool takes exactly one verse; pass 
  * Wert ist lesbar, nur passt er nicht zu diesem Werkzeug.
  */
 export function einzelVers(args: { verse?: unknown; verses?: unknown }): { verse: number } | { error: string } {
-  const eigenes = args.verse !== undefined && args.verse !== null;
+  const eigenes = args.verse !== undefined && args.verse !== null && args.verse !== "";
   const roh = eigenes ? args.verse : args.verses;
   const verse = toInt(roh);
   if (verse === null) {
@@ -636,7 +646,9 @@ export function requireBookName(
   book: unknown,
   bookRequiredMessage: string
 ): { book: string } | { error: string } {
-  if (book === undefined || book === null || book === "") {
+  // Nur Leerraum heißt fehlend: `" "` traf in der unscharfen Suche jeden Namen
+  // mit einem Leerzeichen und lieferte 1. Mose (gemessen 24.12.2026).
+  if (book === undefined || book === null || (typeof book === "string" && book.trim() === "")) {
     return { error: bookRequiredMessage };
   }
   if (typeof book !== "string") {
@@ -646,6 +658,15 @@ export function requireBookName(
     return { error: bookTooLong };
   }
   return { book };
+}
+
+/**
+ * Alle Striche, die als Bis-Strich gemeint sein können, als Bindestrich: U+2010
+ * bis U+2015 und das Minuszeichen. „16–18" ist die deutsche Schreibweise und
+ * wurde in `verses` abgewiesen, während `stelle` sie annahm (24.12.2026).
+ */
+export function mitBindestrich(angabe: string): string {
+  return angabe.replace(/[\u2010-\u2015\u2212]/g, "-");
 }
 
 /**
@@ -673,7 +694,7 @@ export function pruefeVersliste(roh: unknown): { verses: string } | { error: str
     roh === undefined || roh === null
       ? ""
       : typeof roh === "string"
-        ? roh
+        ? mitBindestrich(roh)
         : typeof roh === "number" && Number.isInteger(roh)
           ? String(roh)
           : null;
@@ -734,7 +755,7 @@ export function pruefeStelle(
   }
 
   const versliste = pruefeVersliste(
-    args.verses === undefined || args.verses === null ? args.verse : args.verses
+    args.verses === undefined || args.verses === null || args.verses === "" ? args.verse : args.verses
   );
   if ("error" in versliste) return { error: versliste.error, klasse: "eingabe" };
 
@@ -968,6 +989,54 @@ function zaehlungHinweis(
 }
 
 /**
+ * Der Satz zu angefragten Versen, die es in dieser Ausgabe nicht gibt, oder
+ * null. Ohne ihn war „16-50" ein vollständiger Erfolg mit den Versen 16 bis 36,
+ * und nur der Vergleich von `reference` mit der eigenen Anfrage zeigte die Lücke
+ * (gemessen 24.12.2026). `bible_original` sagt es seit je.
+ */
+export function fehlendeVerseSatz(code: TranslationCode, fehlend: readonly number[]): string | null {
+  if (fehlend.length === 0) return null;
+  return (
+    `${fehlend.length === 1 ? "Vers" : "Die Verse"} ${formatVerseReference([...fehlend])} führt diese ` +
+    `Ausgabe (${TRANSLATIONS[code].name}) in diesem Kapitel nicht.`
+  );
+}
+
+/** Die angefragten Versnummern, zu denen `gefunden` keinen Vers enthält. Ohne
+ *  Versangabe ist das ganze Kapitel gemeint, dann fehlt nichts. */
+export function fehlendeVerse(versesStr: string, gefunden: ReadonlyArray<{ verse: number }>): number[] {
+  const da = new Set(gefunden.map((r) => r.verse));
+  return parseVerses(versesStr).filter((v) => !da.has(v));
+}
+
+/** Sagt zu den Grundtextwerkzeugen, wessen Nummern dastehen. */
+export const ZAEHLUNG_WLC =
+  "Versangaben im Alten Testament folgen hier der Zählung der hebräischen Bibel; " +
+  "deutsche Ausgaben zählen manche Kapitel anders.";
+
+/**
+ * Derselbe Vorbehalt für ein Kapitel, mit den Ausgaben, die es betrifft, oder
+ * null, wenn alle geladenen es zählen wie der hebräische Text. Psalm 51,5 ist
+ * hebräisch „ich erkenne meine Vergehen" und in Luther „in sündlichem Wesen
+ * geboren"; wer beides nebeneinanderlegte, verglich zwei Verse (24.12.2026).
+ */
+function hebraeischeZaehlung(bookId: number, chapter: number): string | null {
+  if (bookId > 39 || stmtWlcKapitelLaenge === null) return null;
+  const hebr = stmtWlcKapitelLaenge.get(bookId, chapter)?.n ?? null;
+  if (hebr === null) return null;
+  const laengen = new Map(kapitelLaengen(bookId, chapter).map((l) => [l.translation, l.n]));
+  const anders = [...availableTranslations]
+    .filter((c) => laengen.get(c) !== hebr)
+    .map((c) => TRANSLATIONS[c as TranslationCode]?.name ?? c)
+    .sort();
+  if (anders.length === 0) return null;
+  return (
+    `Die Versangabe folgt der Zählung der hebräischen Bibel. Anders zählen dieses Kapitel: ` +
+    `${anders.join(", ")}; dort steht unter derselben Nummer womöglich ein anderer Vers.`
+  );
+}
+
+/**
  * Der Satz zur Namensnennung, oder null bei einer Ausgabe, deren Lizenz keine
  * verlangt.
  *
@@ -1032,6 +1101,7 @@ export function lookupPayload(
   const hinweise = [
     verseMaxHinweis(budget, { art: "verse", gefunden: teile.gefunden }),
     noteMaxHinweis(notenBudget),
+    fehlendeVerseSatz(code, teile.fehlend),
     teile.zaehlung,
     nennungHinweis(code),
     ...bracketHints(verse_einzeln.map((r) => r.text)),
@@ -1091,6 +1161,9 @@ export type LookupTeile =
       /** Verse, auf die die Angabe führt; mehr als `verse.length`, wenn die
        *  Grenze gegriffen hat. */
       readonly gefunden: number;
+      /** Angefragte Nummern ohne Vers in dieser Ausgabe, ermittelt vor dem
+       *  Kürzen: Was die Grenze zurückhält, gibt es. */
+      readonly fehlend: readonly number[];
       readonly fussnoten: Array<{ vers: number; stelle: string; text: string }>;
       /** Der Satz zur abweichenden Verszählung dieses Kapitels, oder null. */
       readonly zaehlung: string | null;
@@ -1117,6 +1190,7 @@ export function lookupTeile(
     stelle: stellenangabe(bookId, chapter, formatVerseReference(verse.map((r) => r.verse))),
     verse,
     gefunden: gefunden.length,
+    fehlend: fehlendeVerse(versesStr, gefunden),
     fussnoten: alleNoten.slice(0, notenBudget.nimm(alleNoten.length)),
     zaehlung: zaehlungHinweis(code, bookId, chapter),
   };
@@ -1268,7 +1342,9 @@ export function originalPayload(
       texttyp: edition,
       edition: meta.label,
       sprache: meta.sprache,
-      hinweis: meta.hinweis + route.hinweisZusatz,
+      hinweis: [meta.hinweis + route.hinweisZusatz, hebraeischeZaehlung(bookId, chapter)]
+        .filter((h) => h !== null)
+        .join(" "),
       woerter: originalWoerter(rows, meta),
       quellen: quellen(meta.quelle),
     },
@@ -1329,6 +1405,7 @@ export function originalBereichPayload(
 
   const hinweise = [
     meta.hinweis + route.hinweisZusatz,
+    hebraeischeZaehlung(bookId, chapter),
     "Mehrere Verse in einer Antwort: 'vers' an jedem Wort nennt den Vers, zu dem es gehört.",
     ohneDaten.length > 0
       ? `Für ${ohneDaten.length === 1 ? "Vers" : "die Verse"} ${formatVerseReference(ohneDaten)} führt ` +

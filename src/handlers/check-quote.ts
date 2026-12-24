@@ -31,6 +31,8 @@ import { eintragZuStelle } from "../stellen-parser.ts";
 import { gleicheAb, versWoerter, zitatStuecke, type AbgleichErgebnis, type Urteil } from "../zitat-abgleich.ts";
 import {
   errorResult,
+  fehlendeVerse,
+  fehlendeVerseSatz,
   formatVerseReference,
   jsonResult,
   keineVerseGefunden,
@@ -145,7 +147,12 @@ export function handleCheckQuote(rawArgs: unknown) {
   const fehlerTexte: string[] = [];
   const geprueftAusgaben = new Set<TranslationCode>();
   const ohnePruefung: number[] = [];
-  const parserHinweise = new Map<string, number[]>();
+  // Je Satz die Einträge, die er betrifft; als Menge, weil zwei Kandidaten eines
+  // Eintrags denselben Satz auslösen können („Zu Eintrag 1, 1").
+  const eintragHinweise = new Map<string, Set<number>>();
+  const merkeHinweis = (satz: string, nr: number) => {
+    eintragHinweise.set(satz, (eintragHinweise.get(satz) ?? new Set()).add(nr));
+  };
   let geprueft = 0;
   let mitKlammerwort = false;
   let ohneNachbarProbe = false;
@@ -209,7 +216,7 @@ export function handleCheckQuote(rawArgs: unknown) {
         "Error: every candidate needs 'book' and 'chapter', or 'stelle' (e.g. \"Joh 3,16\")."
       );
       if ("error" in stelle) return fehler(stelle.error, stelle.klasse);
-      for (const satz of form.hinweise) parserHinweise.set(satz, [...(parserHinweise.get(satz) ?? []), nr]);
+      for (const satz of form.hinweise) merkeHinweis(satz, nr);
       stand.code = stelle.code;
       stand.erster ??= { bookId: stelle.bookId, chapter: stelle.chapter, verses: stelle.verses };
 
@@ -222,6 +229,8 @@ export function handleCheckQuote(rawArgs: unknown) {
         kandidaten.push({ nr: knr, kurzref, status: "ohne_pruefung" });
         return;
       }
+      const fehlend = fehlendeVerseSatz(stelle.code, fehlendeVerse(stelle.verses, zeilen));
+      if (fehlend !== null) merkeHinweis(`Kandidat ${knr} ist ohne die fehlenden Verse geprüft. ${fehlend}`, nr);
       const texte = zeilen.map((z) => stripHtml(z.text));
       if (texte.some((t) => t.includes("["))) mitKlammerwort = true;
       const ergebnis = gleicheAb(stuecke, versWoerter(texte.map((text) => ({ text }))));
@@ -353,7 +362,7 @@ export function handleCheckQuote(rawArgs: unknown) {
         "Klammern, sieht der Abgleich das nicht, weil Satzzeichen nicht verglichen werden."
     );
   }
-  for (const [satz, nummern] of parserHinweise) hinweise.push(`Zu Eintrag ${nummern.join(", ")}: ${satz}`);
+  for (const [satz, nummern] of eintragHinweise) hinweise.push(`Zu Eintrag ${[...nummern].join(", ")}: ${satz}`);
   const nennung = [...geprueftAusgaben].map(nennungHinweis).find((h) => h !== null);
   if (nennung !== undefined && nennung !== null) hinweise.push(nennung);
 

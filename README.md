@@ -92,7 +92,7 @@ Was auf welcher Plattform geprüft ist:
 
 | Plattform | Stand |
 |-----------|-------|
-| Linux (x64) | **Läuft geprüft.** Typecheck, Startverhalten ohne und mit unvollständiger Datenbank sowie `test:http` laufen bei jedem Push auf `ubuntu-latest` (siehe `.github/workflows/lint.yml`) |
+| Linux (x64) | **Läuft geprüft.** Typecheck, Startverhalten ohne und mit unvollständiger Datenbank sowie `test:http` und `test:aufbau` laufen bei jedem Push auf `ubuntu-latest` (siehe `.github/workflows/lint.yml`) |
 | macOS (arm64) | **Läuft geprüft.** Entwicklungsplattform; das MCPB-Bundle ist bisher allein für `bun-darwin-arm64` gebaut und installiert worden |
 | Windows (x64) | **Sollte laufen, ungetestet.** `src/db-path.ts` kennt den `APPDATA`-Pfad, und `bun run build:mcpb bun-windows-x64` erzeugt ein Bundle. Ausprobiert hat es niemand |
 
@@ -180,7 +180,7 @@ Damit braucht es für die Einrichtung **kein Terminal, kein Bun und keine Skript
 
 Wie lange das dauert: Der zuletzt gemessene Vollaufbau lief in 26 Sekunden durch, damals über acht Schritte und noch ohne die Parallelstellen. Die Zeit hängt an der Anbindung der neun fremden Quellen und ist keine Zusage.
 
-Fällt eine der neun Quellen aus, laufen die übrigen trotzdem durch. Der Bericht nennt dann, welcher Schritt scheiterte, welche Funktion dadurch fehlt und mit welchem Befehl er sich nachholen lässt. Nur die deutschen Übersetzungen sind zwingend, ohne sie entsteht keine Datenbank.
+Fällt eine der neun Quellen aus oder liefert sie unvollständig, bleibt ihr bisheriger Bestand, und die übrigen Schritte laufen trotzdem durch. Der Bericht nennt dann, welcher Schritt scheiterte, welche Funktion dadurch fehlt und mit welchem Befehl er sich nachholen lässt; `bible_setup` lädt beim nächsten Aufruf nur das Fehlende. Über die Kommandozeile endet ein solcher Lauf mit dem Rückgabewert 2. Nur die deutschen Übersetzungen sind zwingend, ohne sie entsteht keine Datenbank.
 
 Zwei Vorteile gegenüber dem JSON-Weg: Das Bundle bringt ein eigenständiges Binary mit, der Rechner braucht kein installiertes Bun, und es ist unempfindlich dagegen, dass Claude Desktop die Konfigurationsdatei beim Beenden zurückschreibt und unbekannte Schlüssel dabei verwirft.
 
@@ -220,7 +220,7 @@ Acht Umgebungsvariablen steuern den Betrieb, alle optional:
 
 Gezählt werden ausschließlich Aufrufe je Werkzeug, Prompt und Ressourcenart, jeweils zusammengefasst; je Werkzeug zusätzlich der Ausgang (`ok`, `leer`, `fehler`, `abgewiesen`, `ausnahme`) und bei einem Fehler die Klasse der Ursache (`eingabe`, `buch`, `stelle`, `ausgabe`, `bestand`, `betrieb`). Nicht gezählt und nirgends festgehalten: keine Argumente, keine Bibelstelle, kein Suchbegriff, keine Ressourcen-URI und keine Quelladresse. Daneben stehen zwei Angaben über den Prozess selbst, Startzeitpunkt und Version; sie sagen, seit wann die Zähler laufen und welcher Stand sie gefüllt hat. Lässt sich der Port nicht binden, sagt der Server das auf stderr und läuft weiter.
 
-**`bible_setup` gibt es im HTTP-Modus nicht:** Es lädt 145 MB von fremden Quellen und ersetzt die Datenbank, und das gehört der Betreiberseite, nicht einem beliebigen Aufrufer. `/health` fragt bei jedem Aufruf die Datenbank und antwortet mit 503 samt Grund, wenn sie nicht mehr da ist. Wie der Endpunkt sich sonst verhält (erlaubte Methoden, Origin-Prüfung, Protokollversionen), steht in [docs/ENTSCHEIDUNGEN.md](docs/ENTSCHEIDUNGEN.md).
+**`bible_setup` gibt es im HTTP-Modus nicht:** Es lädt 145 MB von fremden Quellen und ersetzt die Datenbank, und das gehört der Betreiberseite, nicht einem beliebigen Aufrufer. `/health` fragt bei jedem Aufruf die Datenbank und antwortet mit 503 samt Grund, wenn sie fehlt oder sich nicht mehr lesen lässt. Wie der Endpunkt sich sonst verhält (erlaubte Methoden, Origin-Prüfung, Protokollversionen), steht in [docs/ENTSCHEIDUNGEN.md](docs/ENTSCHEIDUNGEN.md).
 
 Die Datenbank baut auf einem Server `bun run setup` auf, oder, wenn dort kein Bun liegt, das Binary selbst:
 
@@ -253,11 +253,11 @@ Wie die Antworten aussehen, zeigt [docs/BEISPIELE.md](docs/BEISPIELE.md), samt e
 | `bible_original` | Ein Vers (`verse`) oder bis zu zehn Verse eines Kapitels (`verses`) Wort für Wort auf Hebräisch/Griechisch mit Grundform, Strong-Nummer, dekodierter Morphologie |
 | `bible_concordance` | Alle Vorkommen eines Grundtext-Wortes (Strong/Grundform) mit Statistik und Lexikondaten |
 | `bible_crossrefs` | Querverweise zu einem Vers, nach Stimmen gewichtet, dazu die Parallelgruppen der UBS-Datenbank, mit deutschem Zieltext, soweit die Wortlaut-Grenze der Ausgabe ihn zulässt |
-| `bible_search` | Volltextsuche (Wörter, „Phrasen", Präfix*), umlautfaltend, je Übersetzung/Buch |
+| `bible_search` | Volltextsuche (Wörter, „Phrasen", Präfix*, auch am Ende einer Phrase), umlautfaltend, je Übersetzung/Buch |
 | `bible_compare` | Wort-Diff eines NT-Verses über 3 griechische Editionen plus Bezeugung über 8 Editionen |
 | `bible_compare_chapter` | Übersicht über ein NT-Kapitel oder einen Versbereich: nur die Verse, in denen die geladenen Editionen abweichen, mit den abweichenden Paaren, der Zahl je Paar und einer Marke, wo der Apparat eine Bedeutungsvariante notiert. Art der Variante und Bezeugung je Wort stehen in `bible_compare` |
 | `bible_server_info` | Fassung dieses Servers, welche Bibeldaten er geladen hat und welche Ressourcen er anbietet, dazu je Ausgabe Lizenz, geforderte Namensnennung und `verse_max` sowie der Kanonumfang. Liefert keinen Bibeltext |
-| `bible_setup` | Lädt die Bibeldaten, wenn noch keine da sind. Erscheint **nur** über stdio und nur, solange die Datenbank fehlt; lädt erst nach ausdrücklicher Bestätigung |
+| `bible_setup` | Lädt die Bibeldaten, wenn noch keine da sind, und holt einzelne fehlende Bestandteile nach. Erscheint **nur** über stdio und nur, solange etwas fehlt; lädt erst nach ausdrücklicher Bestätigung |
 
 ## Prompts
 

@@ -28,6 +28,21 @@ const einzeln = (zitat: string, stelle: string) => ({ zitat, kandidaten: [{ stel
 export const checkQuoteBuendel = buendel({
   name: "check-quote",
   calls: {
+    // Lücken aus dem Fehlereinbau vom 24.12.2026, je Eintrag eine.
+    nachgezogen: ["bible_check_quote", {
+      translation: "LUT",
+      pruefungen: [
+        { zitat: "Ach HERR, wie sind meiner Feinde so viel", kandidaten: [{ stelle: "Ps 3,3" }] }, // 1: zwei Verse davor
+        { zitat: "Da ward aus Abend und Morgen der erste Tage", kandidaten: [{ stelle: "1Mo 1,5" }] }, // 2: nur drei gleiche Buchstaben
+        { zitat: "Der HERR ist mein Hirte; mir wird nichts", kandidaten: [{ stelle: "Ps 23,1" }] }, // 3: ein Wort fehlt am Ende
+        { zitat: "mir wird nichts mangeln", kandidaten: [{ stelle: "Ps 23,1" }] }, // 4: bis zum Ende
+        { zitat: "Also hat Gott die Welt geliebt … auf daß alle, die an ihn denken, nicht verloren werden", kandidaten: [{ stelle: "Joh 3,16" }] }, // 5: Zählung über Stücke
+        { zitat: "Ihr seid Götter".normalize("NFD"), kandidaten: [{ stelle: "Ps 82,6" }] }, // 6: zerlegter Umlaut
+        { zitat: "die Welt ge\u00ADliebt", kandidaten: [{ stelle: "Joh 3,16" }] }, // 7: weiches Trennzeichen
+        { zitat: "die Welt gehasst", kandidaten: [{ stelle: "Joh 3,16a" }, { stelle: "Joh 3,17a" }] }, // 8: derselbe Hinweis zweimal
+        { zitat: "Also hat Gott die Welt geliebt", kandidaten: [{ book: "Joh", chapter: 3, verses: "16,99" }] }, // 9: ein Vers fehlt
+      ],
+    }],
     // Die Arten, je ein Eintrag; die Nummern stehen unten in den Zusicherungen.
     arten: ["bible_check_quote", {
       translation: "LUT",
@@ -147,6 +162,22 @@ export const checkQuoteBuendel = buendel({
     alleFehler: ["bible_check_quote", { pruefungen: [{ zitat: "die Welt geliebt" }, { kandidaten: [{ stelle: "Joh 3,16" }] }] }],
   },
   pruefe({ res }) {
+    {
+      type E = { urteil: string; nachbarvers?: string; abweichungen: Json[]; teilzitat: { vorn: boolean; hinten: boolean } };
+      const e = (res.nachgezogen.json?.pruefungen ?? []) as E[];
+      eq("Zitat zwei Verse daneben: Nachbarvers gefunden", e[0]?.nachbarvers, "Ps 3,1");
+      eq("Tag/Tage: kein Endungswechsel, sondern ersetzt", e[1]?.abweichungen[0]?.art, "ersetzt");
+      eq("Tag/Tage: Urteil", e[1]?.urteil, "abweichend");
+      eq("ein fehlendes Schlusswort: der Vers geht weiter", e[2]?.teilzitat.hinten, true);
+      eq("ein fehlendes Schlusswort: Urteil", e[2]?.urteil, "woertlich");
+      eq("bis zum Versende zitiert: der Vers geht nicht weiter", e[3]?.teilzitat.hinten, false);
+      eq("zweites Stück: die Wörter des ersten zählen mit", e[4]?.abweichungen[0]?.nach, 12);
+      eq("zerlegter Umlaut: wörtlich", e[5]?.urteil, "woertlich");
+      eq("weiches Trennzeichen: wörtlich", e[6]?.urteil, "woertlich");
+      const h = hint(res.nachgezogen.json);
+      has("zwei Kandidaten, ein Hinweis: der Eintrag einmal genannt", h, "Zu Eintrag 8: Ein Teilvers");
+      has("Kandidat mit fehlendem Vers: sagt es", h, "Zu Eintrag 9: Kandidat 1 ist ohne die fehlenden Verse geprüft. Vers 99");
+    }
     // --- die Arten an Luther ---
     const a = eintraege(res.arten.json);
     eq("arten: kein Fehler", res.arten.isError, false);

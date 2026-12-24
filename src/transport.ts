@@ -7,8 +7,8 @@
  * entgegen, entscheidet über Herkunft, Pfad und Methode und reicht den Rest
  * weiter; welche Werkzeuge es gibt, was sie zurückgeben und wie ihre Schemata
  * aussehen, geht ihn nichts an. Getrennt ist diese Grenze nachprüfbar: Aus
- * `server.ts` kommt genau ein Symbol herein, und aus den Nachbarmodulen zwei
- * Namen für die Datenbankfrage und einer für die Metriktexte.
+ * `server.ts` kommt genau ein Symbol herein, und aus den Nachbarmodulen die
+ * Namen für die Datenbankfrage von `/health` und einer für die Metriktexte.
  *
  * **`createServer` wird hereingereicht, nicht importiert.** Ein Import ginge in
  * die falsche Richtung: `server.ts` ruft `serveHttp` auf, und ein Rückimport von
@@ -25,7 +25,7 @@
 import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 
-import { dataMissing, db } from "./db.ts";
+import { availableTranslations, dataMissing, db, stmtBooks, stmtVerse } from "./db.ts";
 import { metrikenText } from "./metriken.ts";
 
 /**
@@ -104,7 +104,20 @@ const METHODS_HEALTH = "GET, HEAD, OPTIONS";
 // keine Vorabanfrage zu beantworten.
 const METHODS_METRIKEN = "GET, HEAD";
 
+/**
+ * Wie viele Nachrichten eine Anfrage tragen darf. Protokollfassung 2025-03-26
+ * verlangt Sammelanfragen, das SDK erlaubt 100. Alle laufen nacheinander in
+ * diesem einen Prozess: 100-mal die Konkordanz zu G3588 hielt ihn 4,8 s an,
+ * und eine Ratenbegrenzung davor sieht darin eine einzige Anfrage (gemessen
+ * 24.12.2026).
+ */
+const MAX_SAMMELANFRAGE = 10;
+
 // --- Gesundheit und CORS-Hülle --------------------------------------------
+
+/** Alle Kapitel im Kreis und die Stelle der nächsten Probe, siehe `healthProblem`. */
+let kapitelRunde: ReadonlyArray<readonly [number, number]> | null = null;
+let probe = 0;
 
 /**
  * Warum /health die Datenbank abfragt, statt `dataMissing` zu melden.
@@ -112,10 +125,15 @@ const METHODS_METRIKEN = "GET, HEAD";
  * `dataMissing` wird einmal beim Start entschieden. Eine Datei, die im
  * laufenden Betrieb getauscht oder beschädigt wird, ließe den Wert auf `null`
  * stehen, und /health meldete weiter „ok" für einen Server, der keine einzige
- * Stelle mehr nachschlagen kann. Die billigste Abfrage, die den ganzen Weg als
- * funktionierend nachweist, ist eine Zeile aus der Tabelle, die jedes Werkzeug
- * braucht; sie kommt aus dem Seiten-Cache von SQLite und kostet Mikrosekunden,
- * eine Überwachung darf sie also regelmäßig aufrufen.
+ * Stelle mehr nachschlagen kann. Gelesen werden die Bücherliste und ein Vers,
+ * über dasselbe Statement wie in den Werkzeugen. Die Bücherliste allein liegt
+ * auf wenigen Seiten im Cache und blieb lesbar, während jeder Abruf an einer
+ * beschädigten Datei scheiterte; ein fester Vers liegt nach der ersten Probe
+ * ebenso dort (beides gemessen 24.12.2026). Deshalb wandert der Vers: jede
+ * Probe das nächste Kapitel, 1189 im Kreis, mehr als der Cache fasst. Beides
+ * kostet Mikrosekunden. Ein Nachweis über die ganze Datei ist das nicht: Ein
+ * Schaden außerhalb des Verstextes fällt erst dem Aufruf auf, der ihn liest, und
+ * steht dann als Datenbankfehler im Protokoll (`meldeDatenbankfehler` in db.ts).
  *
  * Liefert null im gesunden Fall, sonst den Grund, damit der Aufrufer etwas hat,
  * das er in den Antwortrumpf legen kann.
@@ -125,6 +143,15 @@ function healthProblem(): string | null {
   try {
     const row = db.query("SELECT COUNT(*) AS n FROM books").get() as { n: number } | null;
     if (row === null || row.n === 0) return "Die Datenbank antwortet, enthält aber keine Bücher.";
+    kapitelRunde ??= stmtBooks
+      .all()
+      .flatMap((b) => Array.from({ length: b.chapters }, (_, i) => [b.book_id, i + 1] as const));
+    const [buch, kapitel] = kapitelRunde[probe++ % kapitelRunde.length]!;
+    // Eine geladene Ausgabe, nicht die Voreinstellung: Die kann fehlen. Kein
+    // Vers ist hier kein Befund, manche Ausgabe zählt ein Kapitel anders; ein
+    // Schaden wirft.
+    const [ausgabe] = availableTranslations;
+    if (ausgabe !== undefined) stmtVerse.get(ausgabe, buch, kapitel, 1);
     return null;
   } catch (error) {
     return `Die Datenbank ist nicht lesbar: ${error instanceof Error ? error.message : String(error)}`;
@@ -298,8 +325,30 @@ function noteProtocolVersion(request: Request, rumpf: unknown): void {
 
 // --- Der MCP-Port ---------------------------------------------------------
 
+/**
+ * Der Pfad einer Anfrage, oder null, wenn ihre Adresse sich nicht zerlegen lässt.
+ *
+ * `request.url` enthält den Host-Kopf, also freien Text des Aufrufers. Mit
+ * `new URL()` warf ein unlesbarer Host, und Bun schrieb je Anfrage einen Stapel
+ * mit genau diesem Text ins Journal. Die feste Basis braucht eine Anfrage nach
+ * HTTP/1.0 ohne Host: Dort besteht `request.url` nur aus dem Pfad, und ein
+ * schlichter Zustandstest bekam 500 von einem gesunden Dienst (beides gemessen
+ * 24.12.2026).
+ */
+function pfadVon(request: Request): string | null {
+  return URL.parse(request.url, "http://localhost")?.pathname ?? null;
+}
+
+/** Eine IPv6-Adresse steht in einer URL in eckigen Klammern. */
+function inAdresse(host: string): string {
+  return host.includes(":") ? `[${host}]` : host;
+}
+
 export async function serveHttp(port: number, createServer: ServerFabrik): Promise<void> {
-  const host = process.env["MCP_HTTP_HOST"] ?? "127.0.0.1";
+  // `||` und nicht `??`: Leer gesetzt gilt wie ungesetzt, wie bei jeder anderen
+  // Variable dieses Servers. An die leere Adresse bindet Bun alle Schnittstellen
+  // (gemessen 24.12.2026).
+  const host = process.env["MCP_HTTP_HOST"] || "127.0.0.1";
   // Browser-Herkünfte, die mit diesem Server sprechen dürfen. Voreingestellt
   // leer: MCP-Clients sind keine Browser und schicken überhaupt keinen Origin,
   // die strenge Vorgabe kostet also nichts. Gegen DNS-Rebinding schließt sie das
@@ -342,8 +391,6 @@ export async function serveHttp(port: number, createServer: ServerFabrik): Promi
     // nicht zum Informationsleck wird.
     development: false,
     async fetch(request) {
-      const url = new URL(request.url);
-
       // Spezifikation: Server MÜSSEN den Origin prüfen, und zwar „on all
       // incoming connections". Die eigene Option des SDK dafür gilt als
       // überholt, zugunsten genau dieser Art äußerer Prüfung.
@@ -381,7 +428,12 @@ export async function serveHttp(port: number, createServer: ServerFabrik): Promi
         return new Response("Forbidden origin", { status: 403, headers: CACHE_HEADERS });
       }
 
-      if (url.pathname === "/health") {
+      const pfad = pfadVon(request);
+      if (pfad === null) {
+        return new Response("Bad request", { status: 400, headers: CACHE_HEADERS });
+      }
+
+      if (pfad === "/health") {
         // Meldet, ob der Dienst funktioniert, und nicht bloß, dass der Prozess
         // läuft. An einem HTTP-Endpunkt sieht kein Terminal auf stderr, und ohne
         // bible_setup gibt es keinen Weg mehr innerhalb des Protokolls, eine
@@ -414,7 +466,7 @@ export async function serveHttp(port: number, createServer: ServerFabrik): Promi
         );
       }
 
-      if (url.pathname !== "/mcp") {
+      if (pfad !== "/mcp") {
         return withCors(new Response("Not found", { status: 404 }), null);
       }
 
@@ -503,6 +555,23 @@ export async function serveHttp(port: number, createServer: ServerFabrik): Promi
       }
       noteProtocolVersion(request, rumpf);
 
+      if (Array.isArray(rumpf) && rumpf.length > MAX_SAMMELANFRAGE) {
+        return withCors(
+          Response.json(
+            {
+              jsonrpc: "2.0",
+              id: null,
+              error: {
+                code: -32600,
+                message: `Invalid Request: at most ${MAX_SAMMELANFRAGE} messages per batch, got ${rumpf.length}`,
+              },
+            },
+            { status: 400 }
+          ),
+          METHODS_MCP
+        );
+      }
+
       // Zustandslos: ein Server samt Transport je Anfrage, keine
       // Sitzungsregistratur. Dieser Server ist reines Anfrage-Antwort-Spiel, er
       // schiebt keine Benachrichtigungen und hat nichts fortzusetzen; Sitzungen
@@ -522,8 +591,8 @@ export async function serveHttp(port: number, createServer: ServerFabrik): Promi
     },
   });
 
-  console.error(`Bibelstudium MCP server running on http://${host}:${port}/mcp`);
-  if (host !== "127.0.0.1" && host !== "localhost") {
+  console.error(`Bibelstudium MCP server running on http://${inAdresse(host)}:${port}/mcp`);
+  if (host !== "127.0.0.1" && host !== "localhost" && host !== "::1") {
     console.error(
       `WARNUNG: gebunden an ${host}, also nicht nur lokal erreichbar. ` +
         "Ohne vorgelagertes TLS und Zugriffsschutz nicht ins offene Netz stellen."
@@ -572,8 +641,9 @@ export function serveMetrics(): void {
   }
 
   // Vorgabe wie beim MCP-Port: nur lokal. Wer die Zahlen aus einem anderen
-  // Rechner abholen will, setzt die Adresse ausdrücklich.
-  const host = process.env["MCP_METRICS_HOST"] ?? "127.0.0.1";
+  // Rechner abholen will, setzt die Adresse ausdrücklich. `||` wie dort: Leer
+  // gesetzt gilt wie ungesetzt.
+  const host = process.env["MCP_METRICS_HOST"] || "127.0.0.1";
 
   try {
     Bun.serve({
@@ -595,8 +665,9 @@ export function serveMetrics(): void {
       // und der `catch` unten macht daraus eine Zeile im Protokoll.
       reusePort: false,
       async fetch(request) {
-        const url = new URL(request.url);
-        if (url.pathname !== "/metrics") {
+        const pfad = pfadVon(request);
+        if (pfad === null) return new Response("Bad request", { status: 400 });
+        if (pfad !== "/metrics") {
           return new Response("Not found", { status: 404 });
         }
         if (request.method !== "GET" && request.method !== "HEAD") {
@@ -618,5 +689,5 @@ export function serveMetrics(): void {
     return;
   }
 
-  console.error(`Metriken bereit auf http://${host}:${port}/metrics`);
+  console.error(`Metriken bereit auf http://${inAdresse(host)}:${port}/metrics`);
 }

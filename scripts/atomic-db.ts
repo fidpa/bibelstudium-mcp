@@ -71,36 +71,54 @@ export function openAtomicDb(dbPath: string, opts: { fresh?: boolean } = {}): At
     try { unlinkSync(fremd); } catch { /* schon weg */ }
   }
 
-  if (!opts.fresh && existsSync(dbPath)) {
-    copyFileSync(dbPath, tmpPath);
-  }
+  // Die Kopie verwerfen, geschlossen oder nicht. Gebraucht auch dort, wo der
+  // Aufrufer noch kein `abort()` hat oder es nichts mehr tut: Bei voller Platte
+  // blieben sonst bis zu 160 MB als versteckte Datei liegen (24.12.2026).
+  const verwerfe = (offen?: Database): void => {
+    try { offen?.close(); } catch { /* schon geschlossen */ }
+    removeSidecars(tmpPath);
+    try { unlinkSync(tmpPath); } catch { /* keine da */ }
+  };
 
-  const db = new Database(tmpPath, { create: true });
-  try { chmodSync(tmpPath, 0o600); } catch { /* Kopie liegt in einem fremden Verzeichnis */ }
-  db.exec("PRAGMA journal_mode = WAL"); // schnelles Massenladen auf der eigenen Kopie
-  db.exec("PRAGMA synchronous = NORMAL");
+  let geoeffnet: Database | undefined;
+  try {
+    if (!opts.fresh && existsSync(dbPath)) {
+      copyFileSync(dbPath, tmpPath);
+    }
+    geoeffnet = new Database(tmpPath, { create: true });
+    try { chmodSync(tmpPath, 0o600); } catch { /* Kopie liegt in einem fremden Verzeichnis */ }
+    geoeffnet.exec("PRAGMA journal_mode = WAL"); // schnelles Massenladen auf der eigenen Kopie
+    geoeffnet.exec("PRAGMA synchronous = NORMAL");
+  } catch (err) {
+    verwerfe(geoeffnet);
+    throw err;
+  }
+  const db = geoeffnet;
 
   let finalized = false;
 
   const abort = (): void => {
     if (finalized) return;
     finalized = true;
-    try { db.close(); } catch { /* schon geschlossen */ }
-    removeSidecars(tmpPath);
-    try { unlinkSync(tmpPath); } catch { /* keine da */ }
+    verwerfe(db);
   };
 
   const commit = (): void => {
     if (finalized) throw new Error("atomic db already finalized");
     finalized = true;
-    db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
-    db.exec("PRAGMA journal_mode = DELETE"); // selbstgenügsame Datei veröffentlichen
-    db.close();
-    removeSidecars(tmpPath); // gefahrlos: die Kopie ist privat, kein zweiter Leser
-    // Kein fsync vor oder nach dem Tausch, bewusst: Bei Stromausfall genau hier
-    // kann eine halbe Datei zurückbleiben, und die ist aus den Quellen
-    // reproduzierbar (02.09.2026).
-    renameSync(tmpPath, dbPath); // atomarer Tausch
+    try {
+      db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+      db.exec("PRAGMA journal_mode = DELETE"); // selbstgenügsame Datei veröffentlichen
+      db.close();
+      removeSidecars(tmpPath); // gefahrlos: die Kopie ist privat, kein zweiter Leser
+      // Kein fsync vor oder nach dem Tausch, bewusst: Bei Stromausfall genau hier
+      // kann eine halbe Datei zurückbleiben, und die ist aus den Quellen
+      // reproduzierbar (02.09.2026); bible_setup legt sie vorher beiseite.
+      renameSync(tmpPath, dbPath); // atomarer Tausch
+    } catch (err) {
+      verwerfe(db);
+      throw err;
+    }
     chmodSync(dbPath, 0o600); // die Datenbankdatei selbst beschränken (sicherheitsrelevant)
     try { chmodSync(dir, 0o700); } catch { /* nach Möglichkeit; das Elternverzeichnis gehört uns womöglich nicht */ }
   };

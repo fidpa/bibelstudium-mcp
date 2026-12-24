@@ -38,7 +38,10 @@ import { promptsBuendel } from "./golden/prompts.ts";
 import { ressourcenBuendel } from "./golden/ressourcen.ts";
 import { wortlautGrenzeBuendel } from "./golden/wortlaut-grenze.ts";
 import { uebergreifendBuendel } from "./golden/uebergreifend.ts";
+import { tabellenBuendel } from "./golden/tabellen.ts";
+import { zaehlungBuendel } from "./golden/zaehlung.ts";
 import {
+  platzhalterPfadBuendel,
   voreinstellungBuendel,
   voreinstellungAliasBuendel,
   voreinstellungUnbekanntBuendel,
@@ -66,9 +69,12 @@ await fahre([
   ressourcenBuendel,
   wortlautGrenzeBuendel,
   uebergreifendBuendel,
+  tabellenBuendel,
+  zaehlungBuendel,
   voreinstellungBuendel,
   voreinstellungAliasBuendel,
   voreinstellungUnbekanntBuendel,
+  platzhalterPfadBuendel,
   ohneDatenbankBuendel,
 ]);
 
@@ -85,4 +91,4 @@ pruefeWerkzeugAbdeckung();
  * Sie hängt am geladenen Bestand: Ohne die Ausgabe mit Apparat entfallen die
  * Fußnotenfälle.
  */
-abschluss(1671);
+abschluss(2067);

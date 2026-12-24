@@ -21,8 +21,9 @@
  * ERGÄNZEND: fasst allein `cross_references` an.
  */
 
-import { dirname, resolve } from "path";
-import { unlinkSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
+import { join } from "path";
+import { mkdtempSync, rmSync, writeFileSync } from "fs";
 import { ensureCrossRefsSchema } from "./schema.ts";
 import { DB_PATH } from "../src/db-path.ts";
 import { holeBytes } from "./hole.ts";
@@ -31,6 +32,8 @@ import { openAtomicDb } from "./atomic-db.ts";
 import { createSourceDigest, writeProvenance } from "./provenance.ts";
 
 const ZIP_URL = "https://a.openbible.info/data/cross-references.zip";
+/** Gemessen sind 344 781 Verweise (24.12.2026). */
+const MIN_VERWEISE = 300_000;
 
 // OSIS-Buchabkürzung → bolls.life-book_id (1 bis 66). Der AT-Teil entspricht den
 // Namen von morphhb (siehe download-heb.ts), die NT-Namen folgen dem OSIS-Standard.
@@ -94,18 +97,22 @@ export async function main(): Promise<void> {
   const digest = createSourceDigest(ZIP_URL);
   const zipData = await fetchZip(ZIP_URL);
   digest.add(zipData);
-  const zipPath = resolve(dirname(DB_PATH), `.crossrefs.${process.pid}.zip`);
-  writeFileSync(zipPath, new Uint8Array(zipData));
+  // Im temporären Verzeichnis des Systems, nicht neben der Datenbank: Dort blieb
+  // das Archiv nach einem harten Abbruch für immer liegen, und ohne `data/`
+  // scheiterte schon das Schreiben (24.12.2026).
+  const zipDir = mkdtempSync(join(tmpdir(), "bibelstudium-crossrefs-"));
 
   let tsv: string;
   try {
+    const zipPath = join(zipDir, "cross-references.zip");
+    writeFileSync(zipPath, new Uint8Array(zipData));
     const proc = Bun.spawnSync(["unzip", "-p", zipPath]);
     if (proc.exitCode !== 0) {
       throw new Error(`unzip failed: ${proc.stderr.toString().trim()}`);
     }
     tsv = proc.stdout.toString();
   } finally {
-    try { unlinkSync(zipPath); } catch { /* best effort */ }
+    rmSync(zipDir, { recursive: true, force: true });
   }
   console.log(`  ${(tsv.length / 1024 / 1024).toFixed(1)} MB TSV extracted`);
 
@@ -152,7 +159,14 @@ export async function main(): Promise<void> {
     })();
 
     if (skipped > 0) console.log(`  ${skipped} malformed/unexpected rows skipped`);
-    if (inserted === 0) throw new Error("No cross-references parsed — format changed?");
+    // Ändert sich das Stellenformat nur teilweise, bliebe sonst der lesbare Rest
+    // als vollständiger Bestand stehen (gemessen 24.12.2026 mit einer Zeile).
+    if (inserted < MIN_VERWEISE) {
+      throw new Error(
+        `Only ${inserted} cross-references parsed (${skipped} rows skipped), expected at least ` +
+          `${MIN_VERWEISE} — format changed?`
+      );
+    }
 
     const count = db.query("SELECT COUNT(*) as n FROM cross_references").get() as { n: number };
     console.log(`\nDone! ${count.n} cross-references stored (imported ${inserted}).`);

@@ -17,11 +17,10 @@ MCP-Client stehen sie im Server-Log.
 
 ## Serverstart
 
-### `unable to open database file`
+### `No Bible database at …`
 
 ```
-Failed to open Bible database at …/data/bible.db: SQLiteError: unable to open database file
-Run 'bun run download' first to download the data.
+No Bible database at …/data/bible.db: SQLiteError: unable to open database file
 ```
 
 **Ursache**: Es gibt noch keine Datenbank. Das Repository liefert bewusst keine
@@ -30,7 +29,24 @@ mit (siehe README § Bekannte Grenzen).
 **Behebung**: Den Datenaufbau aus dem Schnellstart durchlaufen lassen, beginnend
 mit `bun run download`.
 
-### `Bible database is incomplete (missing tables: …)`
+### `Die Bibeldatenbank ist beschädigt und lässt sich nicht lesen`
+
+**Ursache**: Die Datei existiert, ist aber keine lesbare SQLite-Datenbank, etwa
+nach einem Plattenfehler oder einer abgebrochenen Kopie.
+
+**Behebung**: Neu aufbauen, über `bible_setup` oder mit dem Schalter `--setup`.
+Beide benennen die beschädigte Datei in `bible.db.beschaedigt-<Zeit>` um und
+beginnen leer. Die einzelnen `download`-Skripte tun das nicht; wer sie benutzt,
+verschiebt die Datei vorher selbst.
+
+### `Die Bibeldatenbank ist vorhanden, lässt sich aber nicht öffnen`
+
+**Ursache**: Meist fehlende Zugriffsrechte auf die Datei oder ihr Verzeichnis.
+
+**Behebung**: Rechte prüfen (`ls -l` auf den Pfad in der Startmeldung). Der Aufbau
+lehnt in diesem Fall ab, weil die Datei in Ordnung sein kann.
+
+### `Der Datenbank fehlen Tabellen (…)`
 
 **Ursache**: Die Datei existiert, enthält aber nicht die Grundtabellen, typisch
 nach einem abgebrochenen ersten Durchlauf oder wenn eine leere Datei angelegt
@@ -54,6 +70,9 @@ lädt die Verse neu.
 | `Urtext-Daten nicht geladen…` | `bun run download:byz` (bzw. `download:sblgnt`, `download:tr`, `download:heb`) |
 | `Volltext-Index nicht gebaut…` | `bun run build:fts` |
 | `Mindestens zwei NT-Editionen nötig…` | mindestens zwei von `download:byz` / `download:sblgnt` / `download:tr` |
+
+Über stdio holt auch `bible_setup` nach, was fehlt, bis auf den Volltext-Index;
+dafür braucht es weder Bun noch das Repository.
 
 Der Server startet absichtlich auch mit unvollständigen Daten. Alles, wofür
 Daten vorhanden sind, funktioniert; die übrigen Werkzeuge melden gezielt, welches
@@ -242,7 +261,9 @@ Der Prozess läuft, die Datenbank nicht. Der Grund steht im Rumpf:
 | `Die Datenbank enthält keine Verse.` | `bun run download` |
 | `Die Tabelle 'verses' hat keine Spalte 'translation' (alter Aufbau).` | `bun run download`, siehe [oben](#the-verses-table-has-no-translation-column-old-database-layout) |
 | `Die Datenbank antwortet, enthält aber keine Bücher.` | `bun run download` |
-| `Die Datenbank ist nicht lesbar: …` | Datei beschädigt oder halb geschrieben; neu aufbauen |
+| `Die Bibeldatenbank ist beschädigt …` | neu aufbauen, siehe [oben](#die-bibeldatenbank-ist-beschädigt-und-lässt-sich-nicht-lesen) |
+| `Die Bibeldatenbank ist vorhanden, lässt sich aber nicht öffnen …` | Zugriffsrechte prüfen |
+| `Die Datenbank ist nicht lesbar: …` | Datei im laufenden Betrieb beschädigt; Server beenden und neu aufbauen |
 
 Das sind alle Gründe, die der Server für eine **503** erzeugen kann.
 
@@ -251,8 +272,12 @@ stehen seit 0.5.15 unter eigenen Punkten weiter unten: **405**, wenn eine andere
 Methode als `GET` oder `HEAD` verwendet wird, und **403**, wenn der Aufrufer
 einen nicht freigegebenen `Origin`-Kopf schickt.
 
-`/health` fragt die Datenbank bei jedem Aufruf, nicht nur beim Start, und ein
-Schaden im laufenden Betrieb wird deshalb sichtbar. Nach einem Neuaufbau ist ein Neustart
+`/health` fragt die Datenbank bei jedem Aufruf, nicht nur beim Start, und liest
+dabei reihum ein Kapitel. Ein Schaden im laufenden Betrieb wird deshalb nach
+einigen Aufrufen sichtbar, nicht zwingend beim ersten. Liegt er außerhalb des
+Verstextes, meldet ihn die Protokollzeile `Fehler beim Zugriff auf die Datenbank:`
+mit dem Code von SQLite. Eine **400** heißt, dass sich der `Host`-Kopf der Anfrage
+nicht lesen ließ. Nach einem Neuaufbau ist ein Neustart
 nötig, weil der Prozess über seinen Dateideskriptor weiter die alte Datei hält.
 
 ### `bible_setup` fehlt in der Werkzeugliste
@@ -268,7 +293,13 @@ oder, wenn auf dem Zielrechner kein Bun liegt, mit dem Binary selbst:
 ./bibelstudium-server --setup      # baut die Datenbank und beendet sich
 ```
 
+Beide enden mit 2, wenn einzelne Quellen ausfielen, und mit 1, wenn keine nutzbare
+Datenbank entstand.
+
 Wo die Datei landet, entscheidet `BIBLE_DB_PATH` (siehe `db-path.ts`).
+
+Über stdio fehlt das Werkzeug, sobald die Datenbank vollständig ist: Dann hat es
+nichts zu tun.
 
 ### Anfragen kommen mit `403 Forbidden origin` zurück
 
@@ -354,6 +385,15 @@ dreimal mit exponentiell wachsender Wartezeit.
 **Behebung**: Keine, abwarten. Erst wenn alle drei Versuche scheitern, bricht
 das Skript ab und lässt die bestehende Datenbank unangetastet. Danach das Skript
 einfach erneut starten.
+
+### `expected at least …`, `No words for …` oder `… chapters in the … export`
+
+**Ursache**: Die Quelle hat geantwortet, aber unvollständig oder in einem anderen
+Format, etwa mit einer Wartungsseite.
+
+**Behebung**: Später erneut starten. Der bisherige Bestand bleibt unverändert.
+Kommt die Meldung an mehreren Tagen, hat die Quelle ihr Format geändert, und das
+Skript muss angepasst werden.
 
 ### Der Aufbau dauert deutlich länger als angegeben
 

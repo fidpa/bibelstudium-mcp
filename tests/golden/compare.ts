@@ -12,7 +12,7 @@
  */
 import { buendel, fahre } from "../lib/buendel.ts";
 import { MAX_BOOK_LENGTH } from "../../src/werkzeug-helfer.ts";
-import { check, eq, has, lacks, abschluss } from "../lib/zusicherungen.ts";
+import { check, eq, has, lacks, abschluss, type Json } from "../lib/zusicherungen.ts";
 import {
   BUCH_KEINE_ZEICHENKETTE,
   BUCH_ZU_LANG,
@@ -23,6 +23,15 @@ import {
 export const compareBuendel = buendel({
   name: "compare",
   calls: {
+    // Ein Wort mit fehlenden Zeugen, aber ohne Notiz: Es gehört unter
+    // `abweichend`, auch wenn keine Variante notiert ist (Einbau 24.12.2026).
+    cmpOhneNotiz: ["bible_compare", { book: "Mt", chapter: 5, verse: 11 }],
+    // Die Notiz nennt eine Form, die Edition schreibt sie nur anders: kein
+    // Konflikt. Apg 5,19 trifft diese Bedingung nicht, diese beiden schon.
+    cmpNurSchreibungNy: ["bible_compare", { book: "Apg", chapter: 1, verse: 16 }],
+    cmpNurSchreibungEi: ["bible_compare", { book: "Jak", chapter: 5, verse: 10 }],
+    cmpBeideOhneVers: ["bible_compare", { book: "3Joh", chapter: 1, verse: 15 }],
+    cmpAndereVerseinteilung: ["bible_compare", { book: "2Kor", chapter: 13, verse: 14 }],
     cmpVerse999: ["bible_compare", { book: "1Joh", chapter: 5, verse: 999 }],
     comma: ["bible_compare", { book: "1Joh", chapter: 5, verse: 7 }],
     mk1446: ["bible_compare", { book: "Mk", chapter: 14, verse: 46 }],
@@ -112,6 +121,32 @@ export const compareBuendel = buendel({
     cmpEchterUnterschied: ["bible_compare", { book: "Lk", chapter: 12, verse: 59 }],
   },
   pruefe({ res }) {
+    {
+      const bez = res.cmpOhneNotiz.json?.bezeugung as { von_allen_acht_bezeugt: number; abweichend: Json[] } | undefined;
+      eq("Mt 5,11: ein Wort fehlt Zeugen", bez?.von_allen_acht_bezeugt, 16);
+      eq("Mt 5,11: es steht unter abweichend", bez?.abweichend.length, 1);
+      eq("Mt 5,11: mit seinen Zeugen", bez?.abweichend[0]?.editionen, "TR+Byz");
+      lacks("Bezeugung: keine überholte Prozentzahl", String((bez as Json | undefined)?.quelle ?? ""), "%");
+
+      for (const [name, r] of [["Apg 1,16", res.cmpNurSchreibungNy], ["Jak 5,10", res.cmpNurSchreibungEi]] as const) {
+        const eintraege = ((r.json?.bezeugung as Json | undefined)?.abweichend ?? []) as Json[];
+        check(`${name}: der Abgleich fand statt`, eintraege.some((e) => "in_dieser_db" in e));
+        eq(`${name}: bloße Schreibung ist kein Quellenkonflikt`, r.json?.quellenkonflikte, undefined);
+        eq(`${name}: keine Warnung`, r.json?.warnung, undefined);
+      }
+
+      const paare = (res.cmpBeideOhneVers.json?.vergleiche ?? []) as Array<{ paar: string; ergebnis?: string }>;
+      eq(
+        "3Joh 15: beide ohne Vers, beide genannt",
+        paare.find((p) => p.paar === "byzantine ↔ tr")?.ergebnis,
+        "Vers fehlt in beiden Editionen"
+      );
+      has(
+        "2Kor 13,14: der Hinweis nennt die andere Verseinteilung",
+        String(res.cmpAndereVerseinteilung.json?.hinweis ?? ""),
+        "im Nachbarvers der anderen Edition stehen"
+      );
+    }
     {
       const { cmpTrenner, cmpBeideFormen, cmpWederNoch } = res;
       const abweichend = (r: typeof cmpTrenner) =>
@@ -306,8 +341,8 @@ export const compareBuendel = buendel({
         mtAbw.some((e) => typeof e === "object" && e !== null && "bedeutungsvariante" in e)
     );
     // Die acht Apparatzeugen tragen dieselben Namen wie geladene Editionen, „Byz"
-    // insbesondere. Die Legende muss den Unterschied benennen: In 10,8 % der
-    // NT-Verse gehen Apparatspalte und Editionstext auseinander.
+    // insbesondere. Die Legende muss den Unterschied benennen: An manchen
+    // NT-Versen gehen Apparatspalte und Editionstext auseinander.
     has(
       "Bezeugung: Apparatzeugen von den Editionen abgegrenzt",
       String(((cmpMitNotiz.json?.bezeugung ?? {}) as Record<string, unknown>)["quelle"] ?? ""),

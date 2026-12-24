@@ -41,7 +41,13 @@ import {
   stellenangabe,
   toInt,
 } from "../werkzeug-helfer.ts";
-import { PAAR_IDENTISCH, paarVergleiche, type PaarVergleich } from "./compare.ts";
+import {
+  PAAR_IDENTISCH,
+  PAAR_OHNE_VERS,
+  RESTUNTERSCHIEDE,
+  paarVergleiche,
+  type PaarVergleich,
+} from "./compare.ts";
 
 export function handleCompareChapter(args: {
   book?: unknown;
@@ -126,15 +132,11 @@ export function handleCompareChapter(args: {
     // Ein Vers, der in einer Edition fehlt, ist eine Abweichung und kein
     // „identisch": Genau solche Verse sucht, wer diese Übersicht aufruft. Fehlt
     // er dagegen in beiden Editionen eines Paars, sind die beiden sich einig;
-    // der Einzelvergleich meldet dort „Vers fehlt in Edition …", und als
-    // Unterschied gezählt stünde 3. Johannes 15 unter byzantine ↔ tr, obwohl
+    // als Unterschied gezählt stünde 3. Johannes 15 unter byzantine ↔ tr, obwohl
     // keine der beiden den Vers führt.
-    const ohneVers = new Set(texts.filter((x) => x.words.length === 0).map((x) => x.ed as string));
-    const unterschiede: PaarVergleich[] = paarVergleiche(texts).filter((p) => {
-      if (p.ergebnis === PAAR_IDENTISCH) return false;
-      const [a, b] = p.paar.split(" ↔ ");
-      return !(ohneVers.has(a ?? "") && ohneVers.has(b ?? ""));
-    });
+    const unterschiede: PaarVergleich[] = paarVergleiche(texts).filter(
+      (p) => p.ergebnis !== PAAR_IDENTISCH && p.ergebnis !== PAAR_OHNE_VERS
+    );
     const notiert = stmtTagnt
       ? stmtTagnt.all(bookId, chapter, v).some((r) => r.meaning_variant !== "")
       : false;
@@ -164,9 +166,11 @@ export function handleCompareChapter(args: {
   const hinweise = [
     "Übersicht, kein Einzelvergleich: Sie nennt, welche Verse zwischen den geladenen Editionen " +
       "abweichen und worin. Der Vergleich ignoriert Akzente, Groß-/Kleinschreibung und " +
-      "Schlusssigma (byzantine/tr sind unakzentuiert gespeichert); was bleibt, sind echte " +
-      "Textvarianten oder Schreibvarianten. Welche Art vorliegt, sagt diese Übersicht nicht: " +
-      "Das steht je Vers in bible_compare ('bezeugung'), ebenso die Zeugen je Wort.",
+      `Schlusssigma (byzantine/tr sind unakzentuiert gespeichert); was bleibt, sind ${RESTUNTERSCHIEDE} ` +
+      "Welche Art vorliegt, sagt diese Übersicht nicht" +
+      (stmtTagnt
+        ? ": Das steht je Vers in bible_compare ('bezeugung'), ebenso die Zeugen je Wort."
+        : ", und die Bezeugung (STEPBible TAGNT) ist in dieser Datenbank nicht geladen."),
     stmtTagnt
       ? "'tagnt_bedeutungsvariante' und 'tagnt_bedeutungsvarianten' stammen aus dem Apparat " +
         "(STEPBible TAGNT), nicht aus den hier verglichenen Editionen: Die Marke sagt, dass der " +
