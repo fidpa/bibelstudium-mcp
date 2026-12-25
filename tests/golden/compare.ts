@@ -35,9 +35,9 @@ export const compareBuendel = buendel({
     cmpVerse999: ["bible_compare", { book: "1Joh", chapter: 5, verse: 999 }],
     comma: ["bible_compare", { book: "1Joh", chapter: 5, verse: 7 }],
     mk1446: ["bible_compare", { book: "Mk", chapter: 14, verse: 46 }],
-    // Keine TAGNT-Zeile: neun NT-Verse haben keine, `bezeugung` fehlt dann zu
-    // Recht, muss das aber sagen.
-    cmpOhneBezeugung: ["bible_compare", { book: "Joh", chapter: 7, verse: 53 }],
+    // Keine TAGNT-Zeile unter dieser Nummer (die Quelle führt den Vers als Röm
+    // 16,25): `bezeugung` fehlt dann zu Recht, muss das aber sagen.
+    cmpOhneBezeugung: ["bible_compare", { book: "Röm", chapter: 14, verse: 24 }],
     // Der Gegenfall zu 1Joh 5,7: ein Vers, dessen Bezeugung tatsächlich eine
     // Variantennotiz führt (γένεσις/γέννησις). Nur so lässt sich messen, dass der
     // Hinweis auf 'bedeutungsvariante' dort steht, wo das Feld auch kommt: Bloß
@@ -281,27 +281,27 @@ export const compareBuendel = buendel({
       has("Mk 14,46: bezeugung.lesehinweis erklärt 'in_dieser_db'", String(bez["lesehinweis"] ?? ""), "'in_dieser_db' zeigt pro Form");
       const commaBez = (comma.json?.bezeugung ?? {}) as Record<string, unknown>;
       check("1Joh 5,7: ohne Notiz kein lesehinweis in bezeugung", !("lesehinweis" in commaBez));
-      // Joh 7,53 fehlt im SBLGNT: Der Paarvergleich meldet das als eigenen
+      // Röm 14,24 fehlt im SBLGNT: Der Paarvergleich meldet das als eigenen
       // Zweig, der bis dahin in derselben Antwort mitlief, ungeprüft.
       const ergebnisse = ((cmpOhneBezeugung.json?.vergleiche ?? []) as Array<Record<string, unknown>>).map((v) => String(v["ergebnis"] ?? ""));
-      check("Joh 7,53: sblgnt führt den Vers nicht, der Vergleich sagt es", ergebnisse.some((e) => e === 'Vers fehlt in Edition "sblgnt"'), ergebnisse.join(" | "));
+      check("Röm 14,24: sblgnt führt den Vers nicht, der Vergleich sagt es", ergebnisse.some((e) => e === 'Vers fehlt in Edition "sblgnt"'), ergebnisse.join(" | "));
     }
     const qk = (mk1446.json?.quellenkonflikte ?? []) as string[];
     eq("Mk 14,46: ein Quellenkonflikt", qk.length, 1);
     has("Mk 14,46: nennt Editionslesart zuerst", qk[0] ?? "", 'byzantine liest hier "ἐπέβαλον"');
 
-    check("Joh 7,53: ohne bezeugung", !("bezeugung" in (cmpOhneBezeugung.json ?? {})));
-    eq("Joh 7,53: kein Fehler", cmpOhneBezeugung.isError, false);
+    check("Röm 14,24: ohne bezeugung", !("bezeugung" in (cmpOhneBezeugung.json ?? {})));
+    eq("Röm 14,24: kein Fehler", cmpOhneBezeugung.isError, false);
     // Das fehlende Feld muss als fehlend dastehen. Ein fremder Client stand hier
     // vor der Wahl, die Lücke als „nicht bezeugt" zu lesen (06.08.2026), und der
     // Vers ist in byzantine und tr vorhanden: Die Deutung wäre falsch gewesen.
     has(
-      "Joh 7,53: nennt den Grund für die fehlende Bezeugung",
+      "Röm 14,24: nennt den Grund für die fehlende Bezeugung",
       String(cmpOhneBezeugung.json?.bezeugung_fehlt ?? ""),
       "keine Zeile"
     );
     lacks(
-      "Joh 7,53: hinweis verweist nicht auf das fehlende Feld",
+      "Röm 14,24: hinweis verweist nicht auf das fehlende Feld",
       String(cmpOhneBezeugung.json?.hinweis ?? ""),
       "steht in 'bezeugung'"
     );
@@ -309,7 +309,7 @@ export const compareBuendel = buendel({
     // Der Satz gilt zwei verschiedenen Lagen, ohne Bezeugung und mit einer ohne
     // Notiz, und darf nicht die eine mit den Worten der anderen beschreiben.
     has(
-      "Joh 7,53: hinweis nennt die richtige Lage",
+      "Röm 14,24: hinweis nennt die richtige Lage",
       String(cmpOhneBezeugung.json?.hinweis ?? ""),
       "keine Bezeugung vor, siehe 'bezeugung_fehlt'"
     );

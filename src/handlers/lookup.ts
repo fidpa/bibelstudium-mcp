@@ -23,6 +23,7 @@ import {
   jsonResult,
   keineVerseGefunden,
   lookupPayload,
+  mitHinweisVorn,
   pruefeStelle,
 } from "../werkzeug-helfer.ts";
 
@@ -53,5 +54,5 @@ export function handleLookup(rawArgs: unknown) {
     return errorResult(keineVerseGefunden(stelle), "stelle");
   }
 
-  return jsonResult(response);
+  return jsonResult(mitHinweisVorn(response, stelle.buchHinweis));
 }

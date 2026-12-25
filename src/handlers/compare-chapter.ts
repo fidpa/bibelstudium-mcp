@@ -34,6 +34,8 @@ import {
   formatVerseReference,
   getBookDisplayName,
   jsonResult,
+  mehrdeutigesBuch,
+  mitHinweisVorn,
   parseVerses,
   pruefeVersliste,
   requireBookName,
@@ -185,7 +187,7 @@ export function handleCompareChapter(args: {
       "übernehmen, nicht aus der Liste nachzählen.",
   ].filter((h): h is string => h !== null);
 
-  return jsonResult({
+  const antwort = {
     ...stellenangabe(bookId, chapter, formatVerseReference(verse)),
     sprache: "Griechisch (Koine)",
     editionen: editions.map((ed) => ({ texttyp: ed, edition: EDITION_META[ed]!.label })),
@@ -203,5 +205,6 @@ export function handleCompareChapter(args: {
       ...editions.map((ed) => EDITION_META[ed]!.quelle),
       stmtTagnt ? DATASET_QUELLEN.tagnt : undefined
     ),
-  });
+  };
+  return jsonResult(mitHinweisVorn(antwort, mehrdeutigesBuch(book, bookId)));
 }

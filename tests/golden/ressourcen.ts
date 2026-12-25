@@ -45,6 +45,9 @@ export const ressourcenBuendel = buendel({
     resKapitelUmlaut: "bible://kapitel/LUT/R%C3%B6mer/8",
     resGrundtextAt: "bible://grundtext/wlc/1%20Mose/1/1",
     resGrundtextNt: "bible://grundtext/byzantine/Johannes/3/16",
+    // Ein Name, der auf zwei Bücher passt: derselbe Satz wie beim Werkzeug.
+    resMehrdeutig: "bible://vers/LUT/Korinther/1/1",
+    resMehrdeutigGrundtext: "bible://grundtext/byzantine/Korinther/1/1",
     // Negativfälle
     resFremdesSchema: "spike://etwas",
     resUnbekannt: "bible://unbekannt",
@@ -70,6 +73,8 @@ export const ressourcenBuendel = buendel({
   pruefe({ ressourcen }, ctx) {
     has("umgekehrte Spanne: dieselbe Meldung wie das Werkzeug", ressourcen.resVersUmgekehrt!.error, "the first number must not be greater than the second");
     eq("umgekehrte Spanne: als InvalidParams", ressourcen.resVersUmgekehrt!.code, INVALID_PARAMS);
+    has("Vers, mehrdeutiges Buch: sagt, was gelesen wurde", ressourcen.resMehrdeutig!.text, "passt auf 2 Bücher (1 Korinther, 2 Korinther)");
+    has("Grundtext, mehrdeutiges Buch: ebenso", ressourcen.resMehrdeutigGrundtext!.text, "passt auf 2 Bücher (1 Korinther, 2 Korinther)");
     has("überlange URI: nennt die Grenze", ressourcen.resUriZuLang!.error, "Die URI darf höchstens");
     eq("überlange URI: als InvalidParams", ressourcen.resUriZuLang!.code, INVALID_PARAMS);
     const {

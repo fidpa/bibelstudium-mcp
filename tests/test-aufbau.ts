@@ -29,6 +29,8 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { openAtomicDb } from "../scripts/atomic-db.ts";
+import { holeText } from "../scripts/hole.ts";
+import { ensureParallelPassagesSchema } from "../scripts/schema.ts";
 import { SETUP_STEPS, exitCode } from "../scripts/setup.ts";
 import { abschluss, check, eq, has, lacks, type Json } from "./lib/zusicherungen.ts";
 
@@ -194,6 +196,9 @@ async function vollstaendig(): Promise<string> {
   }
   eq("vollständiger Aufbau: nichts bleibt daneben liegen", reste(db).length, 0);
   // Die Quelle des TR schreibt „0", wo sie keine Strong-Nummer hat.
+  // Ohne Strong-Nummer nennt die hebräische Quelle nur die Vorsilbe („l").
+  eq("WLC: der Quellverweis wird keine Grundform", zahl(db, "SELECT COUNT(*) AS n FROM original_words WHERE edition='wlc' AND lemma='l'"), 0);
+  check("WLC: das Wort selbst bleibt, ohne Grundform", zahl(db, "SELECT COUNT(*) AS n FROM original_words WHERE edition='wlc' AND lemma='' AND strong=''") > 1000);
   eq("TR: „0“ wird keine Strong-Nummer", zahl(db, "SELECT COUNT(*) AS n FROM original_words WHERE edition='tr' AND strong='0'"), 0);
   check("TR: das Wort selbst bleibt", zahl(db, "SELECT COUNT(*) AS n FROM original_words WHERE edition='tr' AND strong=''") > 0);
   eq(
@@ -288,6 +293,125 @@ function atomar(): void {
   }
   check("commit() auf einen unmöglichen Zielpfad: wirft", geworfen);
   eq("commit() gescheitert: keine Kopie bleibt", reste(ziel).join(), "");
+
+  // Das Verzeichnis kann anderen Diensten mitgehören; eng ist nur, was der
+  // Aufbau selbst anlegt.
+  const rechte = (pfad: string) => (statSync(pfad).mode & 0o777).toString(8);
+  const schreibe = (db: string) => {
+    const s = openAtomicDb(db);
+    s.db.exec("CREATE TABLE t (x)");
+    s.commit();
+  };
+  const geteilt = platz("atomar-geteilt");
+  chmodSync(dirname(geteilt), 0o755);
+  schreibe(geteilt);
+  eq("commit(): ein bestehendes Verzeichnis behält seine Rechte", rechte(dirname(geteilt)), "755");
+  eq("commit(): die Datenbank selbst ist beschränkt", rechte(geteilt), "600");
+  const neu = join(ARBEIT, "atomar-neu", "bible.db");
+  schreibe(neu);
+  eq("openAtomicDb: ein neues Verzeichnis ist von Anfang an eng", rechte(dirname(neu)), "700");
+}
+
+/** Die Bezeugung: zweite Zählung in Klammern, eine ältere Tabelle, eine
+ *  unbekannte Form. */
+async function bezeugung(voll: string): Promise<void> {
+  const db = platz("tagnt", voll);
+  // Eine Tabelle von vor der Spalte `andere_zaehlung`, mit einer Zeile.
+  const d = new Database(db);
+  d.exec(
+    "CREATE TABLE tagnt_words (book_id INTEGER, chapter INTEGER, verse INTEGER, word_index INTEGER, surface TEXT, " +
+      "translit TEXT DEFAULT '', word_type TEXT, strong TEXT DEFAULT '', grammar TEXT DEFAULT '', editions TEXT, " +
+      "meaning_variant TEXT DEFAULT '', spelling_variant TEXT DEFAULT '')"
+  );
+  d.exec("INSERT INTO tagnt_words (book_id, chapter, verse, word_index, surface, word_type, editions) VALUES (43, 1, 1, 1, 'λογος', 'K', 'TR')");
+  d.close();
+  const vorher = starteServer(db);
+  const alt = JSON.parse((await vorher.ruf("bible_compare", { book: "Johannes", chapter: 1, verse: 1 })).text) as Json;
+  check("TAGNT: eine ältere Tabelle bleibt lesbar", "bezeugung" in alt);
+  await vorher.ende();
+
+  const r = await skript("download-tagnt.ts", db, "tagnt");
+  eq("TAGNT: vollständige Lieferung endet mit 0", r.code, 0);
+  eq("TAGNT: die drei Klammerformen sind gespeichert", zahl(db, "SELECT COUNT(*) AS n FROM tagnt_words WHERE book_id=43 AND chapter=3 AND verse=16"), 4);
+  const n = starteServer(db);
+  const j = JSON.parse((await n.ruf("bible_compare", { book: "Johannes", chapter: 3, verse: 16 })).text) as Json;
+  await n.ende();
+  const woerterListe = ((j["bezeugung"] as Json)["abweichend"] ?? []) as Json[];
+  eq("TAGNT: jedes Wort nennt seine zweite Zählung", woerterListe.map((w) => w["andere_zaehlung"] ?? "-").join(" "), "3,15 3,17 4,1 -");
+  has("TAGNT: der Hinweis nennt sie", String(j["hinweis"]), "3 der 4 Wörter in 'bezeugung' führt ein Teil von ihnen unter 3,15 und 3,17 und 4,1");
+  eq("TAGNT: abgeglichen wird nur das gleich gezählte Wort", woerterListe.map((w) => "in_dieser_db" in w).join(" "), "false false false true");
+
+  const stand = zahl(db, "SELECT COUNT(*) AS n FROM tagnt_words");
+  const f = await skript("download-tagnt.ts", db, "tagnt,tagnt-form");
+  eq("TAGNT mit unbekannter Stellenform: endet mit 1", f.code, 1);
+  has("TAGNT mit unbekannter Stellenform: nennt die Zeile", f.aus, 'TAGNT row "Jhn.3.17|3.18|#01=NKO" has an unknown reference form');
+  eq("TAGNT mit unbekannter Stellenform: der Bestand bleibt", zahl(db, "SELECT COUNT(*) AS n FROM tagnt_words"), stand);
+}
+
+/** Parallelstellen ohne Querverweise: eine Instanz, der ein Schritt fehlt. */
+async function ohneQuerverweise(voll: string): Promise<void> {
+  const db = platz("ohne-xref", voll);
+  const d = new Database(db);
+  d.exec("DROP TABLE cross_references");
+  ensureParallelPassagesSchema(d);
+  d.exec(
+    "INSERT INTO parallel_passages VALUES (1, 0, 0, 43, 3, 16, 16, 'GRK', 'JHN 3:16'), (1, 1, 0, 40, 1, 1, 1, 'GRK', 'MAT 1:1')"
+  );
+  d.close();
+  const s = starteServer(db);
+  const mit = await s.ruf("bible_crossrefs", { book: "Johannes", chapter: 3, verse: 16, translation: "LUT" });
+  eq("ohne Querverweise: die Parallelstellen kommen", mit.isError, false);
+  const j = JSON.parse(mit.text) as Json;
+  check("ohne Querverweise: keine gezählte Null", !("gesamt" in j) && "parallelen" in j, mit.text.slice(0, 200));
+  has("ohne Querverweise: der Hinweis sagt, dass sie nicht geladen sind", String(j["hinweis"]), "Querverweise sind auf diesem Server nicht geladen");
+  const leer = await s.ruf("bible_crossrefs", { book: "Johannes", chapter: 5, verse: 16, translation: "LUT" });
+  eq("ohne Querverweise und Parallelstelle: Fehler", leer.isError, true);
+  has("ohne Querverweise und Parallelstelle: nennt den Weg", leer.text, "bun run download:crossrefs");
+  await s.ende();
+}
+
+/** Die Fristen beim Abholen, gegen einen echten Server mit gedrosseltem Rumpf. */
+async function abholen(): Promise<void> {
+  const STUECKE = 10;
+  const drossel = (pause: number, stuecke = STUECKE) =>
+    new Response(
+      new ReadableStream({
+        async start(c) {
+          for (let i = 0; i < stuecke; i++) {
+            try {
+              c.enqueue(new TextEncoder().encode("ä"));
+            } catch {
+              return; // Der Leser hat abgebrochen.
+            }
+            await Bun.sleep(pause);
+          }
+          c.close();
+        },
+      })
+    );
+  const s = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    fetch: (r) => {
+      const pfad = new URL(r.url).pathname;
+      return pfad === "/stetig" ? drossel(100) : pfad === "/troepfelt" ? drossel(50, 60) : drossel(2_000);
+    },
+  });
+  const url = (pfad: string) => `http://127.0.0.1:${s.port}${pfad}`;
+  const fehler = (p: Promise<unknown>) => p.then(() => "gelungen", (e: unknown) => String(e));
+  try {
+    const [stetig, stockt, troepfelt] = await Promise.all([
+      // Eine Sekunde Übertragung bei 500 ms Frist: Entscheidend ist die Stille.
+      holeText(url("/stetig"), { versuche: 1, stilleMs: 500 }),
+      fehler(holeText(url("/stockt"), { versuche: 1, stilleMs: 300 })),
+      fehler(holeText(url("/troepfelt"), { versuche: 1, stilleMs: 500, gesamtMs: 400 })),
+    ]);
+    eq("Abholen: eine langsame, stetige Übertragung gelingt", stetig, "ä".repeat(STUECKE));
+    has("Abholen: eine stockende bricht ab", stockt, "No data received for 300 ms");
+    has("Abholen: eine zu lange bricht an der Obergrenze ab", troepfelt, "took longer than 400 ms");
+  } finally {
+    await s.stop(true);
+  }
 }
 
 // --- 4. bible_setup: zwei überlappende Aufrufe, danach der Neustart -----------
@@ -545,11 +669,13 @@ async function schadenImBetrieb(voll: string): Promise<void> {
 try {
   const voll = await vollstaendig();
   atomar();
-  await Promise.all([unvollstaendig(voll), setup(), setupUeberKommandozeile(), luecken(voll), nachladenOhneUebersetzung(voll), rueckgabewerte(), korrekturen(), beschaedigt(voll), schadenImBetrieb(voll)]);
+  // Allein: Die übrigen Fälle kopieren Datenbanken und halten dabei die Uhr an.
+  await abholen();
+  await Promise.all([bezeugung(voll), ohneQuerverweise(voll), unvollstaendig(voll), setup(), setupUeberKommandozeile(), luecken(voll), nachladenOhneUebersetzung(voll), rueckgabewerte(), korrekturen(), beschaedigt(voll), schadenImBetrieb(voll)]);
 } finally {
   for (const p of GESTARTET) p.kill();
   rmSync(ARBEIT, { recursive: true, force: true });
 }
 // Mindestzahl wie in test-golden.ts. Als root entfallen die sechs Prüfungen zur
-// unlesbaren Datei. Gemessen 24.12.2026, beim Ergänzen mitziehen.
-abschluss(process.getuid?.() === 0 ? 143 : 149);
+// unlesbaren Datei. Gemessen 25.12.2026, beim Ergänzen mitziehen.
+abschluss(process.getuid?.() === 0 ? 165 : 171);

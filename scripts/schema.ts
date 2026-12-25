@@ -124,8 +124,17 @@ export function ensureStrongDefsSchema(db: Database): void {
  *                TR, Byz), kann Marker für Wortstellung tragen wie 'TR»1'
  *   meaning_variant / spelling_variant – Notizen zu erheblichen Varianten
  *                (englisch)
+ *   andere_zaehlung – Kapitel und Vers („15,5"), unter denen ein Teil der
+ *                Ausgaben dieses Wort führt; leer, wo alle gleich zählen
+ *
+ * Eine Tabelle von vor dem 25.12.2026 hat die letzte Spalte nicht. Sie wird
+ * verworfen statt ergänzt: Das Skript füllt sie ohnehin von Grund auf neu.
  */
 export function ensureTagntSchema(db: Database): void {
+  const spalten = db.query("PRAGMA table_info(tagnt_words)").all() as Array<{ name: string }>;
+  if (spalten.length > 0 && !spalten.some((s) => s.name === "andere_zaehlung")) {
+    db.exec("DROP TABLE tagnt_words");
+  }
   db.exec(`
     CREATE TABLE IF NOT EXISTS tagnt_words (
       book_id          INTEGER NOT NULL,
@@ -140,6 +149,7 @@ export function ensureTagntSchema(db: Database): void {
       editions         TEXT NOT NULL,
       meaning_variant  TEXT NOT NULL DEFAULT '',
       spelling_variant TEXT NOT NULL DEFAULT '',
+      andere_zaehlung  TEXT NOT NULL DEFAULT '',
       PRIMARY KEY (book_id, chapter, verse, word_index)
     )
   `);

@@ -91,4 +91,4 @@ pruefeWerkzeugAbdeckung();
  * Sie hängt am geladenen Bestand: Ohne die Ausgabe mit Apparat entfallen die
  * Fußnotenfälle.
  */
-abschluss(2067);
+abschluss(2200);

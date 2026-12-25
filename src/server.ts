@@ -104,6 +104,7 @@ import {
   bookTooLong,
   chapterOutOfRange,
   EFFECTIVE_DEFAULT_TRANSLATION,
+  eingabeZitat,
   errorResult,
   MAX_ORIGINAL_VERSE,
   fehlerKlasseVon,
@@ -111,6 +112,8 @@ import {
   jsonResult,
   teilfehlerVon,
   lookupPayload,
+  mehrdeutigesBuch,
+  mitHinweisVorn,
   originalPayload,
   requireTranslation,
   resolveBook,
@@ -463,7 +466,7 @@ const CHECK_QUOTE_OUTPUT = {
           ohne_pruefung: {
             type: "boolean",
             description:
-              "True when the edition's per-call cap left no room to check this entry. No verdict; " +
+              "True when a per-call cap left no room to check this entry. No verdict; " +
               "this says nothing about the quote.",
           },
           fehler: { type: "string", description: "Why this entry could not be checked." },
@@ -623,7 +626,8 @@ const CROSSREFS_OUTPUT = {
       description:
         "Number of references that exist for this verse, independent of `limit`. " +
         "Larger than `verweise.length` means the list was cut; take this number, do not " +
-        "derive one from the list.",
+        "derive one from the list. Absent when this server has no cross-reference data loaded " +
+        "(see `hinweis`): then nothing was counted.",
     },
     verweise: {
       type: "array",
@@ -811,7 +815,8 @@ const CONCORDANCE_OUTPUT = {
 /** Bedingt: `vorkommen_gesamt`, nur wenn gezählt wurde UND die Zahl von
  *  `treffer` abweicht; `verteilung`, nur wenn gezählt wurde und es mehr als eine
  *  Gruppe gibt. Beide entfallen oberhalb von OCCURRENCE_SCAN_LIMIT, und
- *  `hinweis` sagt das dann.
+ *  `hinweis` sagt das dann. Bei mehreren Suchbegriffen entfallen
+ *  `vorkommen_gesamt` und `vorkommen`, `verteilung` zählt dann allein Verse.
  *  `verse[].text` fehlt jenseits der Wortlaut-Grenze der Ausgabe: In Schlachter
  *  1951 und Schlachter 2000 tragen die ersten gelisteten Treffer bis zu dieser
  *  Grenze ihren Text, alle weiteren allein die Stellenangabe. Sichtbar wird das
@@ -831,8 +836,9 @@ const SEARCH_OUTPUT = {
     vorkommen_gesamt: {
       type: "integer",
       description:
-        "Number of word occurrences across all matching verses. Absent when the occurrences " +
-        "were not counted (see `hinweis`); do not estimate it in that case.",
+        "Number of occurrences of the search term (one word, prefix or phrase) across all " +
+        "matching verses. Absent when it equals `treffer`, when the query has several terms, or " +
+        "when the occurrences were not counted (see `hinweis`); do not estimate it in that case.",
     },
     verteilung: {
       type: "array",
@@ -844,12 +850,12 @@ const SEARCH_OUTPUT = {
           treffer: { type: "integer" },
           vorkommen: { type: "integer" },
         },
-        required: ["treffer", "vorkommen"],
+        required: ["treffer"],
       },
       description:
         "Counted over all hits, not over the listed verses. Carries `buch` for a whole-Bible " +
-        "search and `kapitel` when restricted to one book. Take these numbers; do not derive " +
-        "them from the result list.",
+        "search and `kapitel` when restricted to one book; `vorkommen` only when the query is a " +
+        "single term. Take these numbers; do not derive them from the result list.",
     },
     verse: {
       type: "array",
@@ -874,8 +880,8 @@ const SEARCH_OUTPUT = {
 };
 
 /** Bedingt: `warnung` und `quellenkonflikte`, nur wenn die TAGNT-Bezeugung dem
- *  Editionstext widerspricht; `bezeugung`, nur wenn TAGNT den Vers kennt (neun
- *  NT-Verse haben überhaupt keine Zeile, dann steht `bezeugung_fehlt` da), und
+ *  Editionstext widerspricht; `bezeugung`, nur wenn TAGNT den Vers unter dieser
+ *  Nummer führt (sonst steht `bezeugung_fehlt` da, siehe compare.ts), und
  *  darin `lesehinweis`, `bedeutungsvariante`, `schreibvariante`, `in_dieser_db`,
  *  `abgleich`.
  *  `vergleiche[]` hat zwei Gestalten, deshalb ist allein `paar` erforderlich. */
@@ -906,8 +912,8 @@ const COMPARE_OUTPUT = {
     bezeugung_fehlt: {
       type: "string",
       description:
-        "Why `bezeugung` is absent for this verse. A gap in the source, not a statement " +
-        "about the verse.",
+        "Why `bezeugung` is absent for this verse. The source may list it under another verse " +
+        "number; not a statement about the verse.",
     },
     editionen: {
       type: "array",
@@ -949,6 +955,12 @@ const COMPARE_OUTPUT = {
               wort: { type: "string" },
               typ: { type: "string" },
               editionen: { type: "string" },
+              andere_zaehlung: {
+                type: "string",
+                description:
+                  "Chapter and verse under which some editions count this word; absent where all " +
+                  "number it alike. Such a word is not cross-checked against the edition texts.",
+              },
               bedeutungsvariante: { type: "string" },
               schreibvariante: { type: "string" },
               in_dieser_db: {
@@ -1385,7 +1397,8 @@ const handleListTools = async () => ({
         "quotes in a text instead of looking each passage up and comparing yourself. Ellipses " +
         "(… or [...]) in the quote mark intended omissions; [words] in square brackets mark the " +
         "author's insertions. Editions that cap verbatim quoting apply the cap to every verse " +
-        "checked; quotes beyond it come back with `ohne_pruefung` and no verdict.",
+        "checked, and one call compares a limited amount of text; what exceeds either comes back " +
+        "with `ohne_pruefung` and no verdict: send it again in a new call.",
       inputSchema: {
         type: "object" as const,
         properties: {
@@ -1881,7 +1894,7 @@ const handleGetPrompt = async (request: GetPromptRequest) => {
       `3. Prüfe auffällige Unterschiede am Urtext: Rufe bible_original für ${ref} ab (AT: hebräischer WLC; NT: nach texttyp) und kläre, welche Wiedergabe dem Grundtext am nächsten kommt. Bei NT-Versen zusätzlich bible_compare, denn die Übersetzungen können verschiedenen Editionen folgen.\n` +
       `4. Fazit: Wo sind die Unterschiede nur stilistisch, wo inhaltlich? Belege am abgerufenen Text, nicht aus dem Gedächtnis.`;
   } else {
-    throw rpcError(ErrorCode.InvalidParams, `Unknown prompt: ${name}`);
+    throw rpcError(ErrorCode.InvalidParams, `Unknown prompt: ${eingabeZitat(name)}`);
   }
 
   const meta = PROMPTS.find((p) => p.name === name)!;
@@ -2259,7 +2272,7 @@ function versesPayload(
         "Kapitel- und Versnummern prüfen."
     );
   }
-  return payload;
+  return mitHinweisVorn(payload, mehrdeutigesBuch(buch, bookId));
 }
 
 function grundtextPayload(
@@ -2276,7 +2289,7 @@ function grundtextPayload(
 
   const result = originalPayload(buch, bookId, chapter, verse, edition);
   if ("error" in result) throw rpcError(ErrorCode.InvalidParams, result.error);
-  return result.payload;
+  return mitHinweisVorn(result.payload, mehrdeutigesBuch(buch, bookId));
 }
 
 // --- Ressourcen: lesen -----------------------------------------------------
@@ -2839,7 +2852,7 @@ const dispatchCallTool = async (request: CallToolRequest): Promise<CallToolResul
     // (server/mcp.js:104). Die Werkzeuge oben beantworten Eingabefehler
     // stattdessen mit `isError`; dieser Kanal braucht ein Werkzeug, das es gibt,
     // und dies ist der eine Fall, in dem es keines gibt.
-    throw rpcError(ErrorCode.InvalidParams, `Unknown tool: ${toolName}`);
+    throw rpcError(ErrorCode.InvalidParams, `Unknown tool: ${eingabeZitat(toolName)}`);
   }
 
   return handleLookup(rawArgs);

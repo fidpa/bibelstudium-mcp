@@ -120,7 +120,6 @@ export function openAtomicDb(dbPath: string, opts: { fresh?: boolean } = {}): At
       throw err;
     }
     chmodSync(dbPath, 0o600); // die Datenbankdatei selbst beschränken (sicherheitsrelevant)
-    try { chmodSync(dir, 0o700); } catch { /* nach Möglichkeit; das Elternverzeichnis gehört uns womöglich nicht */ }
   };
 
   return { db, commit, abort };

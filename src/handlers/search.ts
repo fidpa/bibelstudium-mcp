@@ -7,6 +7,10 @@
  * Oberhalb der Scan-Grenze entfallen Vorkommenszahl und Verteilung; dass sie
  * fehlen, weil nicht gezählt wurde, sagt dann der Hinweis.
  *
+ * Vorkommen gibt es nur zu **einem** Suchbegriff. Bei mehreren ergäbe die
+ * Zählung der Markierungen eine Summe über alle Begriffe („Hirte mangeln": ein
+ * Vers, zwei Markierungen, 25.12.2026), und die liest sich als Häufigkeit.
+ *
  * Die Umformung der freien Eingabe in einen FTS5-Ausdruck steht unten und hat
  * nur diesen einen Aufrufer.
  */
@@ -36,6 +40,7 @@ import {
   getBookDisplayName,
   jsonResult,
   leeresErgebnis,
+  mehrdeutigesBuch,
   nennungHinweis,
   queryNotAString,
   queryTooLong,
@@ -67,8 +72,13 @@ export const SEARCH_LIMIT: LimitGrenzen = { vorgabe: 10, max: 50 };
  * Präfixsuche. NFC und die Anführungszeichen aus demselben Grund: Ein zerlegter
  * Umlaut zerfiel in zwei Wörter („führte" 0 statt 171 Verse), und „…" galt als
  * UND-Suche.
+ *
+ * `begriffe` zählt die verschiedenen Begriffe, eine Phrase als einen: „Gott
+ * Gott" sucht dasselbe wie „Gott".
  */
-export function buildFtsQuery(input: string): { match: string; sternUebergangen: boolean } | null {
+export function buildFtsQuery(
+  input: string
+): { match: string; begriffe: number; sternUebergangen: boolean } | null {
   const terms: string[] = [];
   const parts = input.normalize("NFC").replace(/[„“”‟«»]/g, '"').split('"');
   let sterne = 0;
@@ -90,7 +100,11 @@ export function buildFtsQuery(input: string): { match: string; sternUebergangen:
     }
   }
   if (terms.length === 0) return null;
-  return { match: terms.join(" "), sternUebergangen: input.split("*").length - 1 > sterne };
+  return {
+    match: terms.join(" "),
+    begriffe: new Set(terms.map((t) => t.toLowerCase())).size,
+    sternUebergangen: input.split("*").length - 1 > sterne,
+  };
 }
 
 const STERN_HINWEIS =
@@ -151,11 +165,13 @@ export function handleSearch(args: {
   if (ausdruck === null) {
     return errorResult("Error: 'query' enthält kein durchsuchbares Wort.", "eingabe");
   }
-  const { match, sternUebergangen } = ausdruck;
+  const { match, begriffe, sternUebergangen } = ausdruck;
+  const einBegriff = begriffe === 1;
   const limit = clampLimit(args.limit, SEARCH_LIMIT);
   const budget = verseBudget(translation);
 
   let bookId: number | null = null;
+  let buchHinweis: string | null = null;
   if (args.book !== undefined && args.book !== null && args.book !== "") {
     if (typeof args.book !== "string") {
       return errorResult("Error: 'book' must be a German book name.", "eingabe");
@@ -167,6 +183,7 @@ export function handleSearch(args: {
     if (bookId === null) {
       return bookNotFound(args.book);
     }
+    buchHinweis = mehrdeutigesBuch(args.book, bookId);
   }
 
   // Der rowid-Block der Übersetzung, bei `book` der des Buches darin. Fehlt er,
@@ -198,6 +215,7 @@ export function handleSearch(args: {
       treffer: 0,
       verse: [],
       hinweis:
+        (buchHinweis !== null ? `${buchHinweis} ` : "") +
         `Keine Treffer für "${query}"${bookId !== null ? ` in ${getBookDisplayName(bookId)}` : ""} ` +
         `(${TRANSLATIONS[translation].name}). ` +
         "Gesucht wird nach exakten Wortformen: Beugungen mitdenken oder Präfixsuche " +
@@ -217,7 +235,8 @@ export function handleSearch(args: {
   const scanSkipped = total > OCCURRENCE_SCAN_LIMIT;
   const scan = !scanSkipped ? stmtSearchAll.all(match, bereich.von, bereich.bis, OCCURRENCE_SCAN_LIMIT) : null;
   const hits = (text: string) => text.split(HIT_OPEN).length - 1;
-  const vorkommen = scan === null ? null : scan.reduce((sum, r) => sum + hits(r.text), 0);
+  const vorkommen =
+    scan === null || !einBegriff ? null : scan.reduce((sum, r) => sum + hits(r.text), 0);
 
   // Jede Aufschlüsselung, die ein Konsument brauchen könnte, wird hier gezählt
   // und nicht dem Modell überlassen: Über sechs gemessene Läufe kamen die vom
@@ -243,7 +262,7 @@ export function handleSearch(args: {
         verteilung.push({
           ...(bookId === null ? { buch: getBookDisplayName(key) } : { kapitel: key }),
           treffer: bucket.treffer,
-          vorkommen: bucket.vorkommen,
+          ...(einBegriff ? { vorkommen: bucket.vorkommen } : {}),
         });
       }
     }
@@ -275,7 +294,7 @@ export function handleSearch(args: {
   };
   // Die Grenze steht vor allem anderen: Sie sagt, was in der Antwort fehlt, und
   // das schränkt jeden folgenden Satz ein.
-  const hinweise: string[] = [];
+  const hinweise: string[] = buchHinweis !== null ? [buchHinweis] : [];
   const grenzHinweis = verseMaxHinweis(budget, {
     art: "treffer",
     mitText: gelisteteTexte.length,
@@ -308,7 +327,11 @@ export function handleSearch(args: {
     : "Die Fundstellen im Verstext sind mit ⟦…⟧ markiert: " +
       "je Vers daran abzählen, nicht schätzen.";
   hinweise.push(
-    vorkommen !== null && vorkommen !== total
+    !einBegriff
+      ? `'treffer' zählt die Verse, in denen alle ${begriffe} Suchbegriffe stehen (${total}), nicht ` +
+          "Wortvorkommen. Vorkommen zählt dieses Werkzeug nur zu einem einzelnen Suchbegriff; wer " +
+          `wissen will, wie oft ein Wort vorkommt, sucht es allein. ${markerSatz}`
+      : vorkommen !== null && vorkommen !== total
       ? `'treffer' zählt Verse (${total}), nicht Wortvorkommen: in manchen Versen passt der Suchbegriff mehrfach, ` +
           `zusammen ${vorkommen} Vorkommen ('vorkommen_gesamt'). ${markerSatz}`
       : `'treffer' zählt Verse, nicht Wortvorkommen. ${markerSatz}`
@@ -323,8 +346,8 @@ export function handleSearch(args: {
   // benennt der Ausweg sie neben der engeren Anfrage.
   if (scanSkipped) {
     hinweise.push(
-      `Ab ${OCCURRENCE_SCAN_LIMIT} Treffern werden die Vorkommen nicht ausgezählt: ` +
-        "'vorkommen_gesamt' und 'verteilung' fehlen deshalb hier, weil nicht gezählt wurde, " +
+      `Ab ${OCCURRENCE_SCAN_LIMIT} Treffern werden die ${einBegriff ? "Vorkommen" : "Treffer"} nicht ausgezählt: ` +
+        `${einBegriff ? "'vorkommen_gesamt' und 'verteilung' fehlen" : "'verteilung' fehlt"} deshalb hier, weil nicht gezählt wurde, ` +
         "nicht weil es nichts zu zählen gäbe. Diese Zahlen nicht schätzen. Wer sie braucht, " +
         (bookId === null ? "schränkt mit 'book' auf ein Buch ein oder verengt" : "verengt") +
         ` den Suchbegriff; gezählt wird ` +
@@ -334,8 +357,8 @@ export function handleSearch(args: {
   if (verteilung.length > 0) {
     hinweise.push(
       `'verteilung' ist über alle ${total} Treffer ausgezählt, nicht über die gelisteten Verse: ` +
-        `je ${bookId === null ? "Buch" : "Kapitel"} die Zahl der Verse ('treffer') und der Vorkommen ` +
-        "('vorkommen'). Diese Zahlen übernehmen, nicht aus der Trefferliste selbst aufteilen."
+        `je ${bookId === null ? "Buch" : "Kapitel"} die Zahl der Verse ('treffer')` +
+        `${einBegriff ? " und der Vorkommen ('vorkommen')" : ""}. Diese Zahlen übernehmen, nicht aus der Trefferliste selbst aufteilen.`
     );
   }
   const nennung = nennungHinweis(translation);

@@ -91,8 +91,41 @@ export const searchBuendel = buendel({
     searchBlockOben: ["bible_search", { query: "Anfang", book: "Offenbarung", limit: 50 }],
     searchUebersetzungUnbekannt: ["bible_search", { query: "Gnade", translation: "XYZ" }],
     searchBuchZahl: ["bible_search", { query: "Gnade", book: 123 }],
+    // Mehrere Suchbegriffe: Die Markierungen aller Begriffe zusammen sind keine
+    // Häufigkeit. „Himmel Erde" markiert in 128 Versen 272 Stellen, „und der"
+    // liegt über der Scan-Grenze (gemessen 25.12.2026).
+    sucheZweiWoerter: ["bible_search", { query: "Hirte mangeln", translation: "LUT" }],
+    sucheZweiVerteilt: ["bible_search", { query: "Himmel Erde", translation: "LUT", limit: 1 }],
+    sucheZweiUeberGrenze: ["bible_search", { query: "und der", translation: "LUT", limit: 1 }],
+    suchePhraseUndWort: ["bible_search", { query: '"Gnade um Gnade" Fülle', translation: "LUT" }],
+    sucheDoppelt: ["bible_search", { query: "Hirte hirte", translation: "LUT" }],
   },
   pruefe({ res }, ctx) {
+    {
+      const zwei = res.sucheZweiWoerter.json;
+      eq("Hirte mangeln: ein Vers", zwei?.treffer, 1);
+      check("Hirte mangeln: kein vorkommen_gesamt", zwei !== null && !("vorkommen_gesamt" in zwei));
+      lacks("Hirte mangeln: behauptet keinen Mehrfachtreffer", hint(zwei), "passt der Suchbegriff mehrfach");
+      has("Hirte mangeln: sagt, was treffer zählt", hint(zwei), "in denen alle 2 Suchbegriffe stehen (1)");
+      has("Hirte mangeln: nennt den Weg zur Häufigkeit", hint(zwei), "sucht es allein");
+      check("Phrase und Wort: zwei Begriffe, kein vorkommen_gesamt", res.suchePhraseUndWort.json?.treffer === 1 && !("vorkommen_gesamt" in res.suchePhraseUndWort.json));
+
+      const verteilt = (res.sucheZweiVerteilt.json?.verteilung ?? []) as Json[];
+      eq("Himmel Erde: 128 Verse", res.sucheZweiVerteilt.json?.treffer, 128);
+      check("Himmel Erde: verteilung besetzt", verteilt.length > 1);
+      eq("Himmel Erde: verteilung ergibt die Verse", verteilt.reduce((s, b) => s + Number(b.treffer), 0), 128);
+      check("Himmel Erde: verteilung ohne vorkommen", verteilt.every((b) => !("vorkommen" in b)));
+      lacks("Himmel Erde: der Hinweis nennt kein Feld 'vorkommen'", hint(res.sucheZweiVerteilt.json), "'vorkommen'");
+
+      const ueber = res.sucheZweiUeberGrenze.json;
+      check("und der: über der Scan-Grenze", Number(ueber?.treffer) > 1000);
+      has("und der: allein die Verteilung fehlt der Grenze wegen", hint(ueber), "'verteilung' fehlt deshalb hier");
+      lacks("und der: verspricht kein vorkommen_gesamt", hint(ueber), "'vorkommen_gesamt'");
+
+      // Dasselbe Wort zweimal bleibt ein Begriff.
+      eq("Hirte hirte: Vorkommen wie bei Hirte", res.sucheDoppelt.json?.vorkommen_gesamt, res.sucheZwanzig.json?.vorkommen_gesamt);
+      eq("Hirte: 22 Vorkommen", res.sucheZwanzig.json?.vorkommen_gesamt, 22);
+    }
     {
       eq("Hirte: 20 Treffer", res.sucheZwanzig.json?.treffer, 20);
       has("Hirte: die Kürzung auf die Vorgabe steht da", hint(res.sucheZwanzig.json), "Nur die ersten 10 von 20 Treffern");
@@ -303,7 +336,7 @@ export const searchBuendel = buendel({
         ["Pflichtfeld entfernt", (o) => { delete o.treffer; }],
         ["Zahl als Zeichenkette", (o) => { o.treffer = String(o.treffer); }],
         ["verschachteltes Pflichtfeld entfernt", (o) => {
-          delete (o.verteilung as Json[])[0]!.vorkommen;
+          delete (o.verteilung as Json[])[0]!.treffer;
         }],
         ["null-fähiges Pflichtfeld entfernt", (o) => {
           delete (o.quellen as Json[])[0]!.nennung;

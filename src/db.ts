@@ -295,6 +295,11 @@ export const stmtBookByName = db.prepare<{ book_id: number }, [string]>(
   "SELECT book_id FROM books WHERE ' ' || name LIKE '% ' || ? || '%' ESCAPE '\\' COLLATE NOCASE ORDER BY book_id LIMIT 1"
 );
 
+/** Dieselbe Suche ohne Begrenzung: alle Bücher, auf die ein Name passt. */
+export const stmtBooksByName = db.prepare<{ name: string }, [string]>(
+  "SELECT name FROM books WHERE ' ' || name LIKE '% ' || ? || '%' ESCAPE '\\' COLLATE NOCASE ORDER BY book_id"
+);
+
 // Die ganze Tabelle, für die Ressource `bible://buecher`. `chapters` führt das
 // Schema seit je mit, gelesen wurde es bislang nie.
 export const stmtBooks = db.prepare<{ book_id: number; name: string; chapters: number }, []>(
@@ -484,6 +489,10 @@ export const hasTagnt =
     .query("SELECT name FROM sqlite_master WHERE type='table' AND name='tagnt_words'")
     .get() !== null;
 
+/** Ältere Datenbanken haben `tagnt_words` ohne die zweite Zählung. */
+const hatAndereZaehlung = (db.query("PRAGMA table_info(tagnt_words)").all() as Array<{ name: string }>).some(
+  (c) => c.name === "andere_zaehlung"
+);
 export const stmtTagnt = hasTagnt
   ? db.prepare<
       {
@@ -492,10 +501,12 @@ export const stmtTagnt = hasTagnt
         editions: string;
         meaning_variant: string;
         spelling_variant: string;
+        andere_zaehlung: string;
       },
       [number, number, number]
     >(
-      "SELECT surface, word_type, editions, meaning_variant, spelling_variant FROM tagnt_words " +
+      "SELECT surface, word_type, editions, meaning_variant, spelling_variant, " +
+        `${hatAndereZaehlung ? "andere_zaehlung" : "'' AS andere_zaehlung"} FROM tagnt_words ` +
         "WHERE book_id = ? AND chapter = ? AND verse = ? ORDER BY word_index"
     )
   : null;

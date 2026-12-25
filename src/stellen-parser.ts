@@ -11,10 +11,11 @@
  * Zwei Dinge unterscheiden diesen Weg von `resolveBook()`:
  *
  * - **Das Buch wird nur über einen exakten Alias aufgelöst**, nie über die
- *   Suche am Wortanfang. Die führt „Jo" still zu Josua, weil „Josua" das erste
+ *   Suche am Wortanfang. Die führt „Jo" zu Josua, weil „Josua" das erste
  *   Buch ist, dessen Name mit „jo" beginnt (gemessen 05.12.2026). Im Feld `book`
- *   hat das Tradition und bleibt; eine Zeichenkette, die erst zerlegt werden
- *   muss, bekäme dadurch noch eine zweite Gelegenheit, falsch zu treffen.
+ *   hat das Tradition und bleibt, seit dem 25.12.2026 mit einem Satz im `hinweis`
+ *   (`mehrdeutigesBuch`); eine Zeichenkette, die erst zerlegt werden muss,
+ *   bekäme dadurch noch eine zweite Gelegenheit, falsch zu treffen.
  * - **Was mehrdeutig ist, wird abgewiesen** und nicht gedeutet: „ff" (wie weit?),
  *   „Joh 3.16" (Punkt statt Komma), eine Angabe über eine Kapitelgrenze. Der
  *   Server beantwortet sonst eine Frage, die niemand gestellt hat.

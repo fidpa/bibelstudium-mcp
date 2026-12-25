@@ -689,10 +689,10 @@ ist nicht Fleißarbeit, sondern der eigentliche Entwurf.
 |---|---|---|
 | `bible_lookup` | `hinweis`, `fussnoten` | `hinweis` nur bei Klammerwörtern; `fussnoten` an 1134 von 31 171 Versen (3,6 %) |
 | `bible_original` | `woerter[].strong` | 137 554 von 137 554 SBLGNT-Wörtern ohne Strong-Nummer, WLC 5951 ohne, byzantine 0 ohne |
-| `bible_crossrefs` | `verse_einzeln`, `lesehinweis`, `hinweis` | `verse_einzeln` nur bei mehrversigem Ziel im selben Kapitel |
+| `bible_crossrefs` | `gesamt`, `verse_einzeln`, `lesehinweis`, `hinweis` | `gesamt` fehlt, wo keine Querverweise geladen sind; `verse_einzeln` nur bei mehrversigem Ziel im selben Kapitel |
 | `bible_concordance` | sechs Lexikonfelder, `hinweis` | `hinweis` bei gekürzter Liste **oder** vorhandenem `kjv_woerter`; beide Sätze können zusammen dastehen |
-| `bible_search` | `vorkommen_gesamt`, `verteilung` | beide entfallen oberhalb `OCCURRENCE_SCAN_LIMIT`, gemessen an „der" mit 13 033 Treffern |
-| `bible_compare` | `warnung`, `quellenkonflikte`, `bezeugung`, `bezeugung_fehlt` | `bezeugung` fehlt bei **14** NT-Versen ohne TAGNT-Zeile, darunter Joh 7,53; dort steht `bezeugung_fehlt` mit dem Grund |
+| `bible_search` | `vorkommen_gesamt`, `verteilung`, darin `vorkommen` | beide entfallen oberhalb `OCCURRENCE_SCAN_LIMIT`, gemessen an „der" mit 13 033 Treffern; `vorkommen_gesamt` und `vorkommen` auch bei mehreren Suchbegriffen, weil die Summe über alle keine Häufigkeit ist („Himmel Erde": 128 Verse, 272 Markierungen) |
+| `bible_compare` | `warnung`, `quellenkonflikte`, `bezeugung`, `bezeugung_fehlt` | `bezeugung` fehlt bei **vier** NT-Versen, die TAGNT unter anderer Nummer führt, darunter Röm 14,24 (vor dem 25.12.2026 geladene Daten: 14); dort steht `bezeugung_fehlt` mit dem Grund |
 | `bible_server_info` | `daten_stand`, `hinweis`, `kanon`, `zusatzdaten.strong_lexikon_sprache`, je Ausgabe `lizenz`/`nennung`/`verse_max` | `kanon` nur mit Datenbank, sonst wären es 0 Bücher; die Sprachangabe nur mit geladenem Lexikon; die drei Ausgabefelder fehlen bei einem Kürzel, das die Registry nicht kennt |
 
 Die vier Werkzeuge mit einer Kopf-Stellenangabe (`bible_lookup`, `bible_original`,
@@ -1331,6 +1331,11 @@ Fehlermeldung.
 Aliase stehen in der Datenbank: Eine ältere kennt ihn erst, wenn `bun run download`
 gelaufen ist.
 
+Passt ein Name auf mehrere Bücher, gilt weiter das erste: „Korinther“ ist der 1.
+Korintherbrief, „Jo“ Josua. Seit dem 25.12.2026 sagt der `hinweis` das und nennt
+alle passenden Bücher. Verworfen ist, solche Namen abzuweisen: Clients verlassen
+sich auf die Auflösung, und die Antwort zeigt jetzt, was gelesen wurde.
+
 ## Kein Fund ist ein Ergebnis, und ein Fehler bekommt eine Klasse
 
 *Gemessen 13. und 17.11.2026, an den Zählern je Werkzeug und Ausgang und an
@@ -1887,6 +1892,25 @@ Position nicht, und ein Alignment der drei Editionen gegen den TAGNT-Kopf wäre
 ein eigenes Vorhaben; ein Schweigen, wo nichts entscheidbar ist, ist die
 ehrlichere Antwort als ein geratener Satz im Feld, das die Antwort als das
 Verlässliche auszeichnet.
+
+## Die Bezeugung speichert auch Wörter mit zweiter Verszählung
+
+*Gemessen 25.12.2026.*
+
+TAGNT hängt an die Stellenangabe eine zweite in Klammern, wo die Ausgaben
+verschieden zählen: `Mat.17.15[17.14]#01`. Der Import erkannte diese Form nicht
+und überging 376 Zeilen an 52 Versen. Zehn Verse hatten deshalb gar keine
+Bezeugung, darunter Joh 7,53, die übrigen eine unvollständige.
+
+Gespeichert wird die erste Angabe, denn in ihr zählen die Wortnummern durch. Die
+zweite steht in `andere_zaehlung`, und solche Wörter gehen nicht in den
+Editionsabgleich: Byz oder TR führen sie im Nachbarvers, und der Abgleich meldete
+an acht Versen elf Widersprüche, die keine sind (Mk 3,20 gegen 3,19). Ohne
+Bezeugung bleiben vier Verse, die TAGNT unter ganz anderer Nummer führt: Röm
+14,24-26 des Mehrheitstexts und 2. Kor 13,14.
+
+Eine unbekannte Form der Stellenangabe bricht den Import jetzt ab. Eine ältere
+Datenbank bekommt die Wörter mit `bun run download:tagnt`.
 
 ## Der Editionsabgleich urteilt an der Stelle der Notiz
 

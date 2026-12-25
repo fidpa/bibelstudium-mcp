@@ -24,6 +24,9 @@ export const originalBuendel = buendel({
   calls: {
     // Grenzen: Die Meldung muss die wirkliche Grenze nennen, nicht "positive integer"
     origVerse999: ["bible_original", { book: "Ps", chapter: 23, verse: 999 }],
+    // 1. Mose 1,11 trägt an sechzehnter Stelle „in ihm" ohne Strong-Nummer. Die
+    // Quelle verweist dort nur auf die Vorsilbe („b").
+    origOhneStrong: ["bible_original", { book: "1. Mose", chapter: 1, verse: 11 }],
     // Mehrere Verse in einem Abruf (seit 0.7.0). Der 3. Johannesbrief, weil der
     // Mehrheitstext bei Vers 14 endet und Vers 15 dort fehlt: So lässt sich in
     // einem Fall prüfen, dass jedes Wort seinen Vers nennt und dass ein Vers
@@ -94,6 +97,13 @@ export const originalBuendel = buendel({
     origBuchUnbekannt: ["bible_original", { book: "Hesekiel-Zusatz", chapter: 1, verse: 1 }],
   },
   pruefe({ res }) {
+    {
+      const woerter = (res.origOhneStrong.json?.woerter ?? []) as Array<Record<string, unknown>>;
+      const ohne = woerter.filter((w) => !("strong" in w));
+      eq("1Mo 1,11: ein Wort ohne Strong-Nummer", ohne.length, 1);
+      eq("1Mo 1,11: seine Grundform ist als fehlend gekennzeichnet", ohne[0]?.["grundform"], "—");
+      check("1Mo 1,11: die übrigen Grundformen sind hebräisch", woerter.length > 10 && woerter.every((w) => "strong" in w === /[֐-׿]/.test(String(w["grundform"]))));
+    }
     {
       const r = res.origAtTexttypUnbekannt;
       eq("Ps 23,1 mit unbekanntem texttyp: kein Fehler", r.isError, false);

@@ -28,6 +28,8 @@ import {
   errorResult,
   getBookDisplayName,
   jsonResult,
+  mehrdeutigesBuch,
+  mitHinweisVorn,
   requireBookName,
   resolveBook,
   stellenangabe,
@@ -188,8 +190,11 @@ export function handleCompare(args: {
   // `bezeugung` ersatzlos, während der `hinweis` weiter darauf verwies, und ein
   // fremder Client stand vor der Wahl, das als „nicht bezeugt" zu deuten
   // (gemessen 06.08.2026). Nicht bezeugt heißt es gerade nicht: byzantine und tr
-  // führen den Vers mit je sieben Wörtern, allein SBLGNT lässt ihn aus. 14
-  // NT-Verse haben keine TAGNT-Zeile (gemessen 24.12.2026). Der Fall, dass die
+  // führen den Vers mit je sieben Wörtern, allein SBLGNT lässt ihn aus. Joh 7,53
+  // selbst hat seit dem 25.12.2026 Zeilen (siehe REF_RE in download-tagnt.ts);
+  // ohne bleiben vier NT-Verse, die TAGNT unter anderer Nummer führt: Röm
+  // 14,24-26 des Mehrheitstexts (dort 16,25-27) und 2. Kor 13,14 (dort 13,13).
+  // Eine ältere Datenbank hat 14 solche Verse. Der Fall, dass die
   // Tabelle ganz fehlt,
   // bleibt draußen: Den beantwortet bible_server_info für die ganze Instanz,
   // nicht jeder einzelne Vers aufs Neue.
@@ -202,13 +207,21 @@ export function handleCompare(args: {
   // also 44,4 % (gemessen 06.08.2026 gegen tagnt_words).
   let hatVariantennotiz = false;
   const quellenkonflikte: string[] = [];
+  let zaehlungSatz: string | null = null;
   if (stmtTagnt) {
     const rows = stmtTagnt.all(bookId, chapter, verse);
     if (rows.length === 0) {
       bezeugungFehlt =
         "Für diesen Vers führt die TAGNT-Bezeugung keine Zeile, das Feld 'bezeugung' " +
-        "fehlt deshalb hier. Das ist eine Lücke der Quelle und keine Aussage über den " +
-        "Vers: Was die geladenen Editionen lesen, steht in 'editionen'.";
+        "fehlt deshalb hier. Die Quelle kann ihn unter einer anderen Versnummer führen; eine " +
+        "Aussage über den Vers ist das nicht: Was die geladenen Editionen lesen, steht in 'editionen'.";
+    }
+    const verschoben = rows.filter((r) => r.andere_zaehlung !== "");
+    if (verschoben.length > 0) {
+      zaehlungSatz =
+        `Die Ausgaben zählen hier verschieden: ${verschoben.length} der ${rows.length} Wörter in 'bezeugung' führt ein ` +
+        `Teil von ihnen unter ${[...new Set(verschoben.map((r) => r.andere_zaehlung))].join(" und ")}. Fehlt ein Wort in ` +
+        "einer Edition, kann es dort im Nachbarvers stehen.";
     }
     if (rows.length > 0) {
       const FULL = "NA28+NA27+Tyn+SBL+WH+Treg+TR+Byz";
@@ -222,7 +235,13 @@ export function handleCompare(args: {
         // urteilte er über den ganzen Vers (bis 02.09.2026).
         const i = rows.indexOf(r);
         const umfeld = { vorher: rows[i - 1]?.surface, nachher: rows[i + 1]?.surface };
-        const check = notiz !== "" ? crossCheckVariant(notiz, r.surface, texts, umfeld) : undefined;
+        // Ein Wort, das ein Teil der Ausgaben zum Nachbarvers zählt, fehlt ihnen
+        // hier nur der Nummer nach. Der Abgleich meldete das als Widerspruch
+        // (Mk 3,20: der TR führt ἔρχονται in 3,19; gemessen 25.12.2026).
+        const check =
+          notiz !== "" && r.andere_zaehlung === ""
+            ? crossCheckVariant(notiz, r.surface, texts, umfeld)
+            : undefined;
         if (check !== undefined) {
           for (const w of check.abgleich) quellenkonflikte.push(`${r.surface}: ${w}`);
         }
@@ -230,6 +249,7 @@ export function handleCompare(args: {
           wort: r.surface,
           typ: r.word_type,
           editionen: r.editions,
+          ...(r.andere_zaehlung !== "" ? { andere_zaehlung: r.andere_zaehlung } : {}),
           ...(r.meaning_variant !== "" ? { bedeutungsvariante: r.meaning_variant } : {}),
           ...(r.spelling_variant !== "" ? { schreibvariante: r.spelling_variant } : {}),
           ...(check !== undefined ? { in_dieser_db: check.belege } : {}),
@@ -298,6 +318,7 @@ export function handleCompare(args: {
     // obwohl es um thematische gegen Alpha-Aoristendung geht (25.07.2026). Auf
     // die klassifizierenden Felder zeigen, statt einen Fachbegriff einzustreuen.
     hinweis: [
+      ...(zaehlungSatz !== null ? [zaehlungSatz] : []),
       "Vergleich ignoriert Akzente, Groß-/Kleinschreibung und Schlusssigma (byzantine/tr sind " +
         `unakzentuiert gespeichert). Verbleibende Unterschiede sind ${RESTUNTERSCHIEDE}`,
       // Auf die klassifizierenden Felder zeigen, aber nur, wenn diese Antwort sie
@@ -327,5 +348,5 @@ export function handleCompare(args: {
     ),
   };
 
-  return jsonResult(response);
+  return jsonResult(mitHinweisVorn(response, mehrdeutigesBuch(book, bookId)));
 }

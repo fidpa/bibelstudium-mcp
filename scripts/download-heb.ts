@@ -15,7 +15,7 @@
  *   Das lemma-Attribut von morphhb ist ein Strong-Verweis (etwa "d/8064") und
  *   kein lesbares Lemma; es wird hier zum punktierten hebräischen Lemma
  *   (שָׁמַיִם) aufgelöst, damit `bible_original` eine echte Grundform zeigen kann.
- *   Nicht auflösbare Verweise behalten den rohen Attributwert.
+ *   Ein Wort ohne Strong-Nummer behält eine leere Grundform.
  *
  * Dies ist der masoretische Text (Ben Ascher / Leningrad Codex), die Ausgabe,
  * an der die Mehrheits- beziehungsweise masoretische Textposition (etwa
@@ -126,9 +126,10 @@ export async function main(): Promise<void> {
           const rawLemma = attrs.match(lemmaAttr)?.[1] ?? "";
           const morph = attrs.match(morphAttr)?.[1] ?? "";
           const strong = primaryStrong(rawLemma);
-          // Grundform = punktiertes hebräisches Lemma aus dem Strong-Wörterbuch;
-          // löst die Nummer nichts auf, bleibt der rohe OSHB-Verweis stehen.
-          const lemma = strongsLemmas.get(strong) ?? rawLemma;
+          // Grundform = punktiertes hebräisches Lemma aus dem Strong-Wörterbuch.
+          // Ohne Nummer bleibt sie leer: Der OSHB-Verweis nennt dann nur die
+          // Vorsilbe („l", „b"), und die ist keine Grundform.
+          const lemma = strongsLemmas.get(strong) ?? "";
           const lang = morph.startsWith("A") ? "arc" : "heb";
           insert.run(bookId, chapter, verse, wordIndex, surface, lemma, strong, morph, lang);
           wordIndex++;

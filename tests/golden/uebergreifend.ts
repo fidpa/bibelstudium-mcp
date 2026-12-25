@@ -12,7 +12,7 @@
  * Einzeln lauffähig: `bun run tests/golden/uebergreifend.ts`
  */
 import { buendel, fahre } from "../lib/buendel.ts";
-import { abschluss, check, eq, has, type Json } from "../lib/zusicherungen.ts";
+import { abschluss, check, eq, has, hint, lacks, type Json } from "../lib/zusicherungen.ts";
 import { isRecord } from "../schema-validator.ts";
 import { INVALID_PARAMS } from "../lib/mcp-client.ts";
 import { handleCompare } from "../../src/handlers/compare.ts";
@@ -23,8 +23,9 @@ import { handleOriginal } from "../../src/handlers/original.ts";
 import { handleSearch } from "../../src/handlers/search.ts";
 import { handleCheckQuote } from "../../src/handlers/check-quote.ts";
 import { handleLookupMany } from "../../src/handlers/lookup-many.ts";
-import { fehlerKlasseVon, istLeeresErgebnis, teilfehlerVon } from "../../src/werkzeug-helfer.ts";
+import { MAX_ECHO_LENGTH, fehlerKlasseVon, istLeeresErgebnis, teilfehlerVon } from "../../src/werkzeug-helfer.ts";
 
+const LANGER_WERT = "x".repeat(MAX_ECHO_LENGTH + 1);
 
 /**
  * Die beiden Nennungswortlaute, die nicht wir formulieren, sondern der
@@ -95,6 +96,37 @@ export const uebergreifendBuendel = buendel({
     // seit 0.7.0 selbst eine Spanne an.
     versSpanne: ["bible_crossrefs", { book: "Joh", chapter: 3, verses: "16-17" }],
     versListe: ["bible_compare", { book: "Joh", chapter: 3, verses: "16,18" }],
+    // Ein Name, der auf mehrere Bücher passt: gelesen wird das erste, und die
+    // Antwort sagt es. Je Werkzeug ein Aufruf.
+    mehrLookup: ["bible_lookup", { book: "Korinther", chapter: 1, verses: "1", translation: "LUT" }],
+    mehrOriginal: ["bible_original", { book: "Korinther", chapter: 1, verse: 1 }],
+    mehrXref: ["bible_crossrefs", { book: "Korinther", chapter: 1, verse: 1, translation: "LUT" }],
+    mehrXrefLeer: ["bible_crossrefs", { book: "Mose", chapter: 1, verse: 13, translation: "LUT" }],
+    mehrCompare: ["bible_compare", { book: "Korinther", chapter: 1, verse: 1 }],
+    mehrKapitel: ["bible_compare_chapter", { book: "Korinther", chapter: 1, verses: "1" }],
+    mehrSuche: ["bible_search", { query: "Gnade", book: "Korinther", translation: "LUT" }],
+    mehrSucheLeer: ["bible_search", { query: "Xyzzyfoo", book: "Korinther", translation: "LUT" }],
+    mehrMehrfach: ["bible_lookup_many", { translation: "LUT", stellen: [{ book: "Korinther", chapter: 1, verses: "1" }] }],
+    mehrZitat: ["bible_check_quote", { translation: "LUT", pruefungen: [{ zitat: "Paulus", kandidaten: [{ book: "Korinther", chapter: 1, verses: "1" }] }] }],
+    eindeutigName: ["bible_lookup", { book: "Johannes", chapter: 3, verses: "16", translation: "LUT" }],
+    eindeutigAlias: ["bible_lookup", { book: "1Kor", chapter: 1, verses: "1", translation: "LUT" }],
+    eindeutigTeil: ["bible_lookup", { book: "Offenb", chapter: 1, verses: "1", translation: "LUT" }],
+    // Felder ohne eigene Längengrenze, deren Wert die Meldung nennt.
+    echoWerkzeug: [LANGER_WERT, {}],
+    echoLookup: ["bible_lookup", { book: "Joh", chapter: 3, translation: LANGER_WERT }],
+    echoSuche: ["bible_search", { query: "Gnade", translation: LANGER_WERT }],
+    echoXref: ["bible_crossrefs", { book: "Joh", chapter: 3, verse: 16, translation: LANGER_WERT }],
+    echoMehrfach: ["bible_lookup_many", { translation: LANGER_WERT, stellen: [{ stelle: "Joh 3,16" }] }],
+    echoZitat: ["bible_check_quote", {
+      translation: LANGER_WERT,
+      pruefungen: [{ zitat: "Also hat Gott", kandidaten: [{ stelle: "Joh 3,16" }] }],
+    }],
+    echoTexttypNt: ["bible_original", { book: "Joh", chapter: 3, verse: 16, texttyp: LANGER_WERT }],
+    echoTexttypAt: ["bible_original", { book: "1. Mose", chapter: 1, verse: 1, texttyp: LANGER_WERT }],
+    echoTexttypLeerraum: ["bible_original", { book: "1. Mose", chapter: 1, verse: 1, texttyp: `tr${" ".repeat(MAX_ECHO_LENGTH)}` }],
+    echoKonkordanz: ["bible_concordance", { strong: "G26", texttyp: LANGER_WERT }],
+    echoObjekt: ["bible_lookup", { book: "Joh", chapter: 3, translation: { toString: 1 } }],
+    echoGrenze: ["bible_lookup", { book: "Joh", chapter: 3, translation: "x".repeat(MAX_ECHO_LENGTH) }],
   },
   pruefe({ res }, ctx) {
     const { unbekanntesWerkzeug } = res;
@@ -256,6 +288,48 @@ export const uebergreifendBuendel = buendel({
       unbekanntesWerkzeug.error,
       "Unknown tool: bible_nichtvorhanden"
     );
+
+    for (const [name, r] of [
+      ["bible_lookup", res.mehrLookup],
+      ["bible_original", res.mehrOriginal],
+      ["bible_crossrefs", res.mehrXref],
+      ["bible_compare", res.mehrCompare],
+      ["bible_compare_chapter", res.mehrKapitel],
+      ["bible_search", res.mehrSuche],
+      ["bible_search ohne Treffer", res.mehrSucheLeer],
+      ["bible_lookup_many", res.mehrMehrfach],
+      ["bible_check_quote", res.mehrZitat],
+    ] as const) {
+      has(`${name}: „Korinther“ passt auf zwei Bücher`, hint(r.json), "passt auf 2 Bücher (1 Korinther, 2 Korinther); gelesen wurde 1 Korinther.");
+    }
+    has("bible_crossrefs ohne Verweis: „Mose“ ebenso", hint(res.mehrXrefLeer.json), "passt auf 5 Bücher");
+    for (const [name, r] of [
+      ["voller Name", res.eindeutigName],
+      ["Alias", res.eindeutigAlias],
+      ["Teil nur eines Namens", res.eindeutigTeil],
+    ] as const) {
+      lacks(`${name}: kein Satz zur Mehrdeutigkeit`, hint(r.json), "passt auf");
+      eq(`${name}: kein Fehler`, r.isError, false);
+    }
+
+    // Eine Meldung nennt den Anfang des Werts und sagt mit „…", dass sie kürzt.
+    const gekuerzt = `${"x".repeat(MAX_ECHO_LENGTH)}…`;
+    eq("langer Werkzeugname: gekürzt", res.echoWerkzeug.error, `Unknown tool: ${gekuerzt}`);
+    for (const [name, text] of [
+      ["bible_lookup", res.echoLookup.text],
+      ["bible_search", res.echoSuche.text],
+      ["bible_crossrefs", res.echoXref.text],
+      ["bible_lookup_many", res.echoMehrfach.text],
+      ["bible_check_quote", res.echoZitat.text],
+    ] as const) {
+      has(`${name}: ein langes Kürzel steht gekürzt da`, text, `Unknown translation "${gekuerzt}"`);
+    }
+    has("bible_original (NT): langer texttyp gekürzt", res.echoTexttypNt.text, `texttyp "${gekuerzt}"`);
+    has("bible_concordance: langer texttyp gekürzt", res.echoKonkordanz.text, `texttyp "${gekuerzt}"`);
+    has("bible_original (AT): langer texttyp gekürzt", String(res.echoTexttypAt.json?.hinweis ?? ""), `"${gekuerzt}" ist unbekannt`);
+    has("bible_original (AT): texttyp mit Leerraum gekürzt", String(res.echoTexttypLeerraum.json?.hinweis ?? ""), `…" gilt nur fürs NT`);
+    has("Objekt als Ausgabe: Werkzeugfehler, keine Ausnahme", res.echoObjekt.text, 'Unknown translation "[object Object]"');
+    has("Kürzel genau an der Grenze: ungekürzt", res.echoGrenze.text, `"${"x".repeat(MAX_ECHO_LENGTH)}"`);
   },
 });
 

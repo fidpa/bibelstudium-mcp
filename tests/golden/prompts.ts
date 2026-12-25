@@ -11,6 +11,7 @@
 import { buendel, fahre } from "../lib/buendel.ts";
 import { check, eq, has, lacks, abschluss } from "../lib/zusicherungen.ts";
 import { INVALID_PARAMS } from "../lib/mcp-client.ts";
+import { MAX_ECHO_LENGTH } from "../../src/werkzeug-helfer.ts";
 import { serverInfoBuendel } from "./server-info.ts";
 
 const OVERLONG_NAME = "J".repeat(60);
@@ -27,6 +28,7 @@ export const promptsBuendel = buendel({
     // dieses Etikett, ohne den Zweig je zu betreten: `word-study` ohne Argument
     // ist ein fehlendes Argument, kein unbekannter Name.
     promptUnbekannt: ["gibt-es-nicht", {}],
+    promptUnbekanntLang: ["x".repeat(MAX_ECHO_LENGTH + 1), {}],
     variantCheck: ["variant-check", { reference: "1. Johannes 5,7" }],
     variantTooLong: ["variant-check", { reference: OVERLONG_NAME.repeat(2) }],
     translationCompare: ["translation-compare", { reference: "Römer 8,1" }],
@@ -124,6 +126,11 @@ export const promptsBuendel = buendel({
     // Und dass es der Zweig für den Namen ist, nicht der für das Argument:
     // Beide melden `-32602`, der Code allein unterscheidet sie nicht.
     has("unbekannter Prompt: nennt den Namen", promptUnbekannt.error, "Unknown prompt: gibt-es-nicht");
+    eq(
+      "unbekannter Prompt: ein langer Name steht gekürzt da",
+      prompts.promptUnbekanntLang.error,
+      `Unknown prompt: ${"x".repeat(MAX_ECHO_LENGTH)}…`
+    );
     has("fehlendes Argument: nennt das Argument", wordStudyNoArg.error, "word");
   },
 });

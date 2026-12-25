@@ -35,6 +35,8 @@ export interface VersWort {
   readonly roh: string;
   readonly key: string;
   readonly fold: string;
+  /** Einmal bestimmt statt je Vergleich: Die Ausrichtung fragt es je Zelle. */
+  readonly artikel: boolean;
   /** Die innerste runde Gruppe. */
   readonly rund: number | null;
   /**
@@ -52,6 +54,8 @@ export interface ZitatWort {
   readonly roh: string;
   readonly key: string;
   readonly fold: string;
+  /** Einmal bestimmt statt je Vergleich: Die Ausrichtung fragt es je Zelle. */
+  readonly artikel: boolean;
   readonly autor: boolean;
 }
 
@@ -94,9 +98,9 @@ const ENDUNGEN = new Set(["", "e", "en", "em", "er", "es", "n", "s", "ns", "ens"
 /** Auslassungszeichen im Zitat, die längsten Formen zuerst. */
 const AUSLASSUNG_RE = /\s*(?:\[\s*(?:…|\.\.\.)\s*\]|\(\s*(?:…|\.\.\.)\s*\)|…|\.\.\.)\s*/u;
 
-function schluessel(wort: string): { key: string; fold: string } {
+function schluessel(wort: string): { key: string; fold: string; artikel: boolean } {
   const key = wort.normalize("NFC").toLowerCase().replace(/ß/g, "ss");
-  return { key, fold: key.replace(/ä/g, "a").replace(/ö/g, "o").replace(/ü/g, "u") };
+  return { key, fold: key.replace(/ä/g, "a").replace(/ö/g, "o").replace(/ü/g, "u"), artikel: ARTIKEL.has(key) };
 }
 
 /**
@@ -244,7 +248,7 @@ const EPS = 1e-9;
 
 function kostenErsetzen(q: ZitatWort, v: VersWort): number {
   if (q.key === v.key) return 0;
-  if (ARTIKEL.has(q.key) && ARTIKEL.has(v.key)) return K_ANGEPASST;
+  if (q.artikel && v.artikel) return K_ANGEPASST;
   if (endungGleich(q.fold, v.fold) || (q.fold === v.fold && q.key !== v.key)) return K_ANGEPASST;
   return v.rundAussen !== null ? K_ERSETZT_RUND : K_ERSETZT;
 }
@@ -252,9 +256,9 @@ function kostenErsetzen(q: ZitatWort, v: VersWort): number {
 // richtete sich „das ewige Leben" gegen „sondern ewiges Leben" aus, mit
 // „das" als Ersatz für „sondern", statt den Artikel als eingefügt zu sehen
 // (beobachtet 05.12.2026 an der Elberfelder, Joh 3,16).
-const kostenEinfuegen = (q: ZitatWort) => (q.autor ? K_AUTOR : ARTIKEL.has(q.key) ? K_ANGEPASST : K_EINGEFUEGT);
+const kostenEinfuegen = (q: ZitatWort) => (q.autor ? K_AUTOR : q.artikel ? K_ANGEPASST : K_EINGEFUEGT);
 const kostenFehlt = (v: VersWort) =>
-  v.rundAussen !== null ? K_FEHLT_RUND / v.rundGroesse : v.eckig !== null ? K_FEHLT_ECKIG : ARTIKEL.has(v.key) ? K_ANGEPASST : K_FEHLT;
+  v.rundAussen !== null ? K_FEHLT_RUND / v.rundGroesse : v.eckig !== null ? K_FEHLT_ECKIG : v.artikel ? K_ANGEPASST : K_FEHLT;
 
 type Schritt =
   | { typ: "paar"; q: ZitatWort; v: VersWort; vi: number }
@@ -360,7 +364,7 @@ function abweichungenAus(schritte: readonly Schritt[], vers: readonly VersWort[]
       const kosten = kostenErsetzen(s.q, s.v);
       if (kosten > 0) {
         const art: AbweichungsArt =
-          ARTIKEL.has(s.q.key) && ARTIKEL.has(s.v.key) ? "artikel" : kosten < K_ERSETZT ? "endung" : "ersetzt";
+          s.q.artikel && s.v.artikel ? "artikel" : kosten < K_ERSETZT ? "endung" : "ersetzt";
         haenge(art, s.q.roh, s.v.roh);
       }
       schritt++;
@@ -369,7 +373,7 @@ function abweichungenAus(schritte: readonly Schritt[], vers: readonly VersWort[]
       continue;
     }
     if (s.typ === "ein") {
-      haenge(s.q.autor ? "einfuegung_autor" : ARTIKEL.has(s.q.key) ? "artikel" : "eingefuegt", s.q.roh, null);
+      haenge(s.q.autor ? "einfuegung_autor" : s.q.artikel ? "artikel" : "eingefuegt", s.q.roh, null);
       schritt++;
       nach++;
       k++;
@@ -400,7 +404,7 @@ function abweichungenAus(schritte: readonly Schritt[], vers: readonly VersWort[]
           continue weiter;
         }
       }
-      haenge(ARTIKEL.has(w.key) ? "artikel" : "ausgelassen", null, w.roh);
+      haenge(w.artikel ? "artikel" : "ausgelassen", null, w.roh);
       schritt++;
       p++;
     }

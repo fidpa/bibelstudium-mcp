@@ -154,7 +154,9 @@ export function handleLookupMany(rawArgs: unknown) {
       scheitert(stelle.error, stelle.klasse);
       return;
     }
-    for (const satz of form.hinweise) eintragHinweise.set(satz, [...(eintragHinweise.get(satz) ?? []), nr]);
+    for (const satz of [stelle.buchHinweis, ...form.hinweise]) {
+      if (satz !== null) eintragHinweise.set(satz, [...(eintragHinweise.get(satz) ?? []), nr]);
+    }
 
     const b = budgetFuer(stelle.code);
     const teile = lookupTeile(stelle.code, stelle.bookId, stelle.chapter, stelle.verses, b.verse, b.noten);

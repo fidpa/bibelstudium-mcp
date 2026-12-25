@@ -33,6 +33,7 @@ import {
   db,
   stmtAlias,
   stmtBookByName,
+  stmtBooksByName,
   stmtBookName,
   kapitelLaengen,
   stmtOriginal,
@@ -171,6 +172,24 @@ export function istLeeresErgebnis(ergebnis: object): boolean {
  */
 export function rpcError(code: ErrorCode, message: string): Error {
   return Object.assign(new Error(message), { code });
+}
+
+/** Wie viel einer Eingabe eine Meldung wiedergibt. Jeder gültige Wert der
+ *  Felder ohne eigene Längengrenze (Ausgabe, `texttyp`, Werkzeug- und
+ *  Promptname) ist kürzer. */
+export const MAX_ECHO_LENGTH = 80;
+
+/**
+ * Eine Eingabe des Aufrufers, wie sie in einer Meldung stehen darf: gekürzt, mit
+ * „…" als Zeichen dafür. Jede Meldung, die einen Wert ohne eigene Längengrenze
+ * nennt, baut ihn hierüber ein. Von einer Liste oder einem Objekt bleibt nur die
+ * Art: `String()` schriebe erst alle Elemente aus und wirft bei einem Objekt mit
+ * eigenem `toString`-Feld.
+ */
+export function eingabeZitat(wert: unknown): string {
+  if (typeof wert === "object" && wert !== null) return Object.prototype.toString.call(wert);
+  const text = String(wert);
+  return text.length > MAX_ECHO_LENGTH ? `${text.slice(0, MAX_ECHO_LENGTH)}…` : text;
 }
 
 /**
@@ -326,6 +345,30 @@ export function resolveBook(book: string): number | null {
   if (nameResult) return nameResult.book_id;
 
   return null;
+}
+
+/**
+ * Der Satz zu einem Namen, der auf mehrere Bücher passt, oder null. `resolveBook`
+ * nimmt dann das erste („Korinther" den ersten Korintherbrief, „Jo" Josua), und
+ * ohne den Satz verrät das nur `reference`. Ein Alias und ein voller Buchname
+ * sind eindeutig.
+ */
+export function mehrdeutigesBuch(book: string, bookId: number): string | null {
+  const name = book.normalize("NFC").trim().toLowerCase();
+  if (stmtAlias.get(name)) return null;
+  const passend = stmtBooksByName.all(escapeLike(name)).map((r) => r.name);
+  if (passend.length < 2 || passend.some((n) => n.toLowerCase() === name)) return null;
+  return (
+    `"${book.trim()}" passt auf ${passend.length} Bücher (${passend.join(", ")}); gelesen wurde ` +
+    `${getBookDisplayName(bookId)}. Ist ein anderes gemeint, dessen vollen Namen angeben.`
+  );
+}
+
+/** Setzt einen Satz an den Anfang von `hinweis`; ohne Satz bleibt die Antwort, wie sie ist. */
+export function mitHinweisVorn(antwort: Record<string, unknown>, satz: string | null): Record<string, unknown> {
+  if (satz === null) return antwort;
+  const bisher = antwort["hinweis"];
+  return { ...antwort, hinweis: typeof bisher === "string" ? `${satz} ${bisher}` : satz };
 }
 
 export function getBookDisplayName(bookId: number): string {
@@ -723,6 +766,8 @@ export interface GepruefteStelle {
   readonly chapter: number;
   readonly verses: string;
   readonly code: TranslationCode;
+  /** Der Satz aus `mehrdeutigesBuch`, sonst null. */
+  readonly buchHinweis: string | null;
 }
 
 /**
@@ -766,7 +811,14 @@ export function pruefeStelle(
   const resolved = requireTranslation(args.translation);
   if ("error" in resolved) return resolved;
 
-  return { book, bookId, chapter, verses: versliste.verses, code: resolved.code };
+  return {
+    book,
+    bookId,
+    chapter,
+    verses: versliste.verses,
+    code: resolved.code,
+    buchHinweis: mehrdeutigesBuch(book, bookId),
+  };
 }
 
 /** Die Meldung für eine Stellenangabe, die auf keinen Vers führt. Von
@@ -902,7 +954,7 @@ export function requireTranslation(
   if (code === null) {
     return {
       error:
-        `Error: Unknown translation "${String(input)}". Allowed: ` +
+        `Error: Unknown translation "${eingabeZitat(input)}". Allowed: ` +
         (geladen.map((c) => `"${c}" (${TRANSLATIONS[c].name})`).join(", ") || "none loaded") +
         ".",
       klasse: "ausgabe",
@@ -1201,7 +1253,7 @@ export function lookupTeile(
 const NT_TEXTTYP_ERLAUBT =
   '"byzantine" (Mehrheitstext, Standard), "sblgnt" (kritisch), "tr" (Textus Receptus)';
 export const texttypUngueltigNt = (texttyp: unknown): string =>
-  `Error: Unbekannter oder fürs NT ungültiger texttyp "${String(texttyp)}". Erlaubt fürs NT: ${NT_TEXTTYP_ERLAUBT}.`;
+  `Error: Unbekannter oder fürs NT ungültiger texttyp "${eingabeZitat(texttyp)}". Erlaubt fürs NT: ${NT_TEXTTYP_ERLAUBT}.`;
 export const texttypNurNtHinweis = (texttyp: string): string =>
   `Der Texttyp "${texttyp}" gilt nur fürs NT; fürs AT wird der hebräische WLC verwendet.`;
 export const texttypUnbekanntAtHinweis = (texttyp: string): string =>
@@ -1233,8 +1285,8 @@ export function editionFuerTestament(
       edition: "wlc",
       texttypHinweis:
         wanted === null
-          ? texttypUnbekanntAtHinweis(String(texttyp))
-          : texttypNurNtHinweis(String(texttyp)),
+          ? texttypUnbekanntAtHinweis(eingabeZitat(texttyp))
+          : texttypNurNtHinweis(eingabeZitat(texttyp)),
     };
   }
   if (wanted === null || !NT_EDITIONS.has(wanted)) return { error: texttypUngueltigNt(texttyp) };
@@ -1298,7 +1350,9 @@ function originalWoerter(
     const w: Record<string, string | number> = {
       ...(vers !== undefined ? { vers } : {}),
       wort: r.surface,
-      grundform: r.lemma || "—",
+      // Datenbanken von vor dem 25.12.2026 führen an 5951 hebräischen Wörtern ohne
+      // Strong-Nummer den Quellverweis („l", „b") als Lemma; er ist keine Grundform.
+      grundform: (r.lang !== "grc" && r.strong === "" ? "" : r.lemma) || "—",
       morphologie: morph || "—",
       code: r.parse,
     };

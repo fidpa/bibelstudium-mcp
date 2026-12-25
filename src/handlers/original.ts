@@ -18,6 +18,8 @@ import {
   jsonResult,
   originalBereichPayload,
   originalPayload,
+  mehrdeutigesBuch,
+  mitHinweisVorn,
   originalZuVieleVerse,
   parseVerses,
   pruefeVersliste,
@@ -91,5 +93,5 @@ export function handleOriginal(args: {
     return errorResult(result.error, result.klasse);
   }
 
-  return jsonResult(result.payload);
+  return jsonResult(mitHinweisVorn(result.payload, mehrdeutigesBuch(book, bookId)));
 }

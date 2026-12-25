@@ -17,6 +17,8 @@
  *   lut-lueckig   der Luther-Export ohne das letzte Kapitel der Offenbarung
  *   elb-berichtigt die zwei fehlerhaften Stellen der Elberfelder schon richtig
  *   elb-anders     dieselben Stellen in einer dritten Fassung
+ *   tagnt          die Bezeugung ist da (sonst 404), mit zweiter Zählung in Klammern
+ *   tagnt-form     dazu eine Zeile mit einer Stellenangabe in unbekannter Form
  */
 
 const stoerung = new Set((process.env["NETZ"] ?? "").split(",").filter((s) => s !== ""));
@@ -106,6 +108,22 @@ function querverweise(): string {
   return zeilen.join("\n");
 }
 
+/** Die Bezeugung: Kopf- und Anzeigezeilen wie in der Quelle, dazu die drei
+ *  Klammerformen der zweiten Zählung in Johannes 3,16. */
+function bezeugung(evangelien: boolean): string {
+  const zeile = (stelle: string, wort: string) =>
+    `${stelle}=NKO\t${wort} (${wort})\tword\tG3056=N-NSM\tλόγος=word\tNA28+NA27+Tyn+SBL+WH+Treg\tπλην (x) but - G1=X in: TR+Byz\t`;
+  const zeilen = ["TAGNT Kopfzeile", "", "# Jhn.3.16\tλογος"];
+  if (evangelien) {
+    zeilen.push(zeile("Jhn.3.16[3.15]#01", "λογος"), zeile("Jhn.3.16(3.17)#02", "λογος"));
+    zeilen.push(zeile("Jhn.3.16{4.1}#03", "λογος"), zeile("Jhn.3.16#04", "λογος"));
+    if (stoerung.has("tagnt-form")) zeilen.push(zeile("Jhn.3.17|3.18|#01", "δελτα"));
+  }
+  const buch = evangelien ? "Mat" : "Act";
+  for (let i = 0; i < 70_000; i++) zeilen.push(zeile(`${buch}.${Math.floor(i / 1000) + 1}.${(Math.floor(i / 50) % 20) + 1}#${(i % 50) + 1}`, "λογος"));
+  return zeilen.join("\r\n");
+}
+
 function antwort(url: string): Response {
   const datei = url.slice(url.lastIndexOf("/") + 1);
   if (url.includes("/get-books/")) return Response.json(buecher);
@@ -146,10 +164,13 @@ function antwort(url: string): Response {
     const zeilen = verse(WOERTER_AT).map(
       (v) =>
         `<verse osisID="${buch}.${v.kapitel}.${v.vers}">` +
-        '<w lemma="1" morph="HNcmsa">אָב</w>'.repeat(v.woerter) + "</verse>"
+        // Das erste Wort jedes Verses ohne Strong-Nummer: Die Quelle nennt dann nur die Vorsilbe.
+        '<w lemma="l" morph="HR/Sp3ms">ל/ו</w>' +
+        '<w lemma="1" morph="HNcmsa">אָב</w>'.repeat(v.woerter - 1) + "</verse>"
     );
     return new Response(grundtext(false, zeilen.join("\n")));
   }
+  if (datei.startsWith("TAGNT") && stoerung.has("tagnt")) return new Response(bezeugung(datei.includes("Mat-Jhn")));
   if (datei === "cross-references.zip") return new Response(zip("cross_references.txt", querverweise()));
   return new Response("Not found", { status: 404 });
 }

@@ -15,9 +15,12 @@
  * Einzeln lauffähig: `bun run tests/golden/check-quote.ts`
  */
 import { buendel, fahre } from "../lib/buendel.ts";
-import { check, eq, has, hint, abschluss, type Json } from "../lib/zusicherungen.ts";
+import { check, eq, has, hint, lacks, abschluss, type Json } from "../lib/zusicherungen.ts";
 import { MAX_STELLEN } from "../../src/handlers/lookup-many.ts";
-import { MAX_KANDIDATEN, MAX_ZITAT_LENGTH } from "../../src/handlers/check-quote.ts";
+import { MAX_KANDIDATEN, MAX_WORTPAARE, MAX_ZITAT_LENGTH } from "../../src/handlers/check-quote.ts";
+
+/** So viele Wörter, wie in ein Zitat passen. */
+const LANGES_ZITAT = "q ".repeat(MAX_ZITAT_LENGTH / 2).trim();
 
 type Eintrag = Record<string, unknown>;
 const eintraege = (j: Json | null): Eintrag[] => (j?.pruefungen ?? []) as Eintrag[];
@@ -111,6 +114,18 @@ export const checkQuoteBuendel = buendel({
     nachbar: ["bible_check_quote", {
       translation: "LUT",
       pruefungen: [einzeln("Viele sagen von meiner Seele: Sie hat keine Hilfe bei Gott", "Ps 3,3")],
+    }],
+    // Die Rechengrenze: Jedes Zitat gegen fünfmal dasselbe lange Kapitel ist
+    // mehr, als ein Abruf vergleicht. Der kleine Eintrag am Ende passt noch.
+    rechengrenze: ["bible_check_quote", {
+      translation: "LUT",
+      pruefungen: [
+        ...Array.from({ length: 8 }, () => ({
+          zitat: LANGES_ZITAT,
+          kandidaten: Array.from({ length: MAX_KANDIDATEN }, () => ({ stelle: "Ps 119" })),
+        })),
+        einzeln("Also hat Gott die Welt geliebt", "Joh 3,16"),
+      ],
     }],
     // Die Grenze: 21 Einzelverse der Schlachter 1951 gegen ein Budget von 20.
     grenze: ["bible_check_quote", {
@@ -263,6 +278,16 @@ export const checkQuoteBuendel = buendel({
     has("eckige Klammer: Grenze der Erkennung im hinweis", hint(res.mb.json), "Wörter in eckigen Klammern gehören zum Wortlaut");
 
     // --- Abbruch ---
+    const r = eintraege(res.rechengrenze.json);
+    eq("Rechengrenze: kein Fehler", res.rechengrenze.isError, false);
+    eq("Rechengrenze: der erste Eintrag ist geprüft", r[0]?.urteil, "abweichend");
+    check("Rechengrenze: ein späterer ist es nicht und sagt es", r[7]?.ohne_pruefung === true && !("urteil" in (r[7] ?? {})), JSON.stringify(r[7]).slice(0, 200));
+    has("Rechengrenze: hinweis nennt die Grenze", hint(res.rechengrenze.json), `höchstens ${MAX_WORTPAARE} Wortpaare`);
+    lacks("Rechengrenze: schiebt es nicht auf die Wortlaut-Grenze", hint(res.rechengrenze.json), "prüft dieser Server je Abruf höchstens");
+    has("Rechengrenze: ausgelassene Proben stehen da", hint(res.rechengrenze.json), "seine Rechengrenze erreicht");
+    lacks("übliche Prüfung: kein Satz zur Rechengrenze", hint(res.arten.json), "Rechengrenze");
+    lacks("Wortlaut-Grenze: kein Satz zu Wortpaaren", hint(res.grenze.json), "Wortpaare");
+
     const b = eintraege(res.abbruch.json);
     eq("Abbruch: erster passt, Rest nicht gelesen", status(b[0]), "woertlich,nicht_geprueft,nicht_geprueft");
     eq("Abbruch: ein Vers gelesen", b[0]?.verse_geprueft, 1);

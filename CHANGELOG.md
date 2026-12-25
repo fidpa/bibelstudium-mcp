@@ -6,6 +6,31 @@ dokumentiert.
 Das Format orientiert sich an [Keep a Changelog](https://keepachangelog.com/de/1.1.0/),
 und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
+## [0.7.7] - 2026-12-25: Suchen mit mehreren Wörtern zählen Verse statt Markierungen, und mehrdeutige Buchnamen werden benannt
+
+### Geändert
+
+- **`bible_search` nennt `vorkommen_gesamt` und `vorkommen` nur noch bei einem
+  einzelnen Suchbegriff.** Bei mehreren war die Zahl eine Summe über alle
+  („Hirte mangeln“: ein Vers, zwei Vorkommen).
+- Passt ein Buchname auf mehrere Bücher („Korinther“), sagt der `hinweis`,
+  welches gelesen wurde.
+- `bible_check_quote` begrenzt den Umfang eines Abrufs. Was nicht hineinpasst,
+  kommt als `ohne_pruefung` zurück.
+- `bible_crossrefs` lässt `gesamt` weg, wo keine Querverweise geladen sind.
+- Fehlermeldungen kürzen lange Eingaben.
+
+### Behoben
+
+- **Der Import der TAGNT-Bezeugung überging 376 Wörter an 52 Versen**, darunter
+  Joh 7,53. Sie kommen mit einem neuen Lauf von `bun run download:tagnt`;
+  `andere_zaehlung` nennt ihre zweite Versnummer.
+- Hebräische Wörter ohne Strong-Nummer zeigen „—“ als `grundform` statt eines
+  Quellkürzels.
+- Ein Download bricht nach 60 Sekunden ohne Daten ab, nicht mehr nach 60
+  Sekunden insgesamt.
+- Ein bestehendes Datenbankverzeichnis behält seine Zugriffsrechte.
+
 ## [0.7.6] - 2026-12-24: Der Mehrheitstext lässt sich wieder laden, und Buchkürzel treffen nicht mehr das falsche Buch
 
 ### Behoben

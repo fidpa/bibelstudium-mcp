@@ -20,6 +20,10 @@
  * zählt deshalb auf deren Grenze je Abruf, gleich wie das Urteil lautet. Was
  * nicht mehr hineinpasst, trägt `ohne_pruefung`. Der Vergleich mit Nachbarversen
  * und mit anderen Ausgaben liest nur Ausgaben ohne Grenze.
+ *
+ * **Auch der Rechenaufwand je Abruf hat eine Grenze** (`MAX_WORTPAARE`). Was sie
+ * abschneidet, trägt denselben Status `ohne_pruefung`: Für den Aufrufer ist es
+ * derselbe Fall, er schickt es im nächsten Abruf noch einmal.
  */
 
 import type { FehlerKlasse } from "../metriken.ts";
@@ -52,6 +56,13 @@ export const MAX_KANDIDATEN = 5;
 /** Länge eines Zitats. Übernommen vom Prüfskript des Clients, das Anführungen
  *  von 12 bis 400 Zeichen als Zitat liest (ohne die Anführungszeichen). */
 export const MAX_ZITAT_LENGTH = 400;
+/** Wie viele Wortpaare (Zitatwort gegen Verswort) ein Abruf vergleicht. Zehn
+ *  Millionen dauern rund 0,3 s (gemessen 25.12.2026). Dreißig Zitate zu 25
+ *  Wörtern, jedes gegen fünf Stellen zu zehn Versen und samt allen Proben in
+ *  Nachbarversen und anderen Ausgaben, brauchen rund fünf Millionen. */
+export const MAX_WORTPAARE = 10_000_000;
+/** Das Zerlegen eines Verswortes kostet so viel wie rund 30 Vergleiche. */
+const ZERLEGEN_JE_WORT = 30;
 
 const pruefungenRequired =
   `Error: 'pruefungen' is required: an array of 1 to ${MAX_STELLEN} entries, each ` +
@@ -112,17 +123,26 @@ function freieAusgaben(): TranslationCode[] {
   );
 }
 
-/** Ein Zitat gegen eine Stelle einer Ausgabe; null, wenn sie keine Verse hat. */
-function pruefeGegen(
-  stuecke: ReturnType<typeof zitatStuecke>,
-  code: TranslationCode,
-  bookId: number,
-  chapter: number,
-  verses: string
-): AbgleichErgebnis | null {
-  const zeilen = lookupVerses(code, bookId, chapter, verses);
-  if (zeilen.length === 0) return null;
-  return gleicheAb(stuecke, versWoerter(zeilen.map((z) => ({ text: stripHtml(z.text) }))));
+type Stuecke = ReturnType<typeof zitatStuecke>;
+
+/**
+ * Hält Zitate gegen Verstexte, bis `MAX_WORTPAARE` verbraucht ist; danach null.
+ *
+ * Verbraucht wird je Vergleich Zitatwörter mal Verswörter, dazu ein fester
+ * Anteil je Verswort für das Zerlegen, das auch bei einem kurzen Zitat anfällt.
+ * Ein Vergleich, der nicht mehr hineinpasst, sperrt einen kleineren danach nicht.
+ */
+function abgleichMitGrenze() {
+  let rest = MAX_WORTPAARE;
+  return (stuecke: Stuecke, texte: readonly string[]): AbgleichErgebnis | null => {
+    if (rest <= 0) return null;
+    const vers = versWoerter(texte.map((text) => ({ text })));
+    rest -= vers.length * ZERLEGEN_JE_WORT;
+    const paare = vers.length * stuecke.reduce((n, s) => n + s.length, 0);
+    if (paare > rest) return null;
+    rest -= paare;
+    return gleicheAb(stuecke, vers);
+  };
 }
 
 export function handleCheckQuote(rawArgs: unknown) {
@@ -157,6 +177,20 @@ export function handleCheckQuote(rawArgs: unknown) {
   let mitKlammerwort = false;
   let ohneNachbarProbe = false;
   let nachbarGefunden = false;
+  const vergleiche = abgleichMitGrenze();
+  let kandidatOhneRechnung = false;
+  let probeOhneRechnung = false;
+  // Ausgaben, deren Wortlaut-Grenze einen Kandidaten abgeschnitten hat.
+  const versGrenzeErreicht = new Set<TranslationCode>();
+  /** Ob das Zitat an einer weiteren Stelle steht; null, wenn sie keine Verse hat
+   *  oder nicht mehr verglichen wurde. */
+  const probiere = (stuecke: Stuecke, code: TranslationCode, ort: Ort): AbgleichErgebnis | null => {
+    const zeilen = lookupVerses(code, ort.bookId, ort.chapter, ort.verses);
+    if (zeilen.length === 0) return null;
+    const ergebnis = vergleiche(stuecke, zeilen.map((z) => stripHtml(z.text)));
+    if (ergebnis === null) probeOhneRechnung = true;
+    return ergebnis;
+  };
 
   args.pruefungen.forEach((roh, index) => {
     const nr = index + 1;
@@ -216,7 +250,7 @@ export function handleCheckQuote(rawArgs: unknown) {
         "Error: every candidate needs 'book' and 'chapter', or 'stelle' (e.g. \"Joh 3,16\")."
       );
       if ("error" in stelle) return fehler(stelle.error, stelle.klasse);
-      for (const satz of form.hinweise) merkeHinweis(satz, nr);
+      for (const satz of [stelle.buchHinweis, ...form.hinweise]) if (satz !== null) merkeHinweis(satz, nr);
       stand.code = stelle.code;
       stand.erster ??= { bookId: stelle.bookId, chapter: stelle.chapter, verses: stelle.verses };
 
@@ -227,13 +261,19 @@ export function handleCheckQuote(rawArgs: unknown) {
       if (b.verseMax !== null && zeilen.length > b.verseMax) return fehler(kandidatZuLang(b.verseMax, b.ausgabe), "eingabe");
       if (!nimmWennGanz(b, zeilen.length)) {
         kandidaten.push({ nr: knr, kurzref, status: "ohne_pruefung" });
+        versGrenzeErreicht.add(stelle.code);
+        return;
+      }
+      const texte = zeilen.map((z) => stripHtml(z.text));
+      const ergebnis = vergleiche(stuecke, texte);
+      if (ergebnis === null) {
+        kandidaten.push({ nr: knr, kurzref, status: "ohne_pruefung" });
+        kandidatOhneRechnung = true;
         return;
       }
       const fehlend = fehlendeVerseSatz(stelle.code, fehlendeVerse(stelle.verses, zeilen));
       if (fehlend !== null) merkeHinweis(`Kandidat ${knr} ist ohne die fehlenden Verse geprüft. ${fehlend}`, nr);
-      const texte = zeilen.map((z) => stripHtml(z.text));
       if (texte.some((t) => t.includes("["))) mitKlammerwort = true;
-      const ergebnis = gleicheAb(stuecke, versWoerter(texte.map((text) => ({ text }))));
       verseGeprueft += zeilen.length;
       geprueftAusgaben.add(stelle.code);
       kandidaten.push({ nr: knr, kurzref, status: ergebnis.urteil });
@@ -293,7 +333,7 @@ export function handleCheckQuote(rawArgs: unknown) {
           const neu = basis.map((v) => v + verschiebung);
           if (neu.some((v) => v < 1 || v > laenge)) continue;
           const versStr = neu.join(",");
-          const probe = pruefeGegen(stuecke, c, f.bookId, f.chapter, versStr);
+          const probe = probiere(stuecke, c, { bookId: f.bookId, chapter: f.chapter, verses: versStr });
           if (probe !== null && probe.urteil !== "abweichend") {
             eintrag["nachbarvers"] = stellenangabe(f.bookId, f.chapter, formatVerseReference(neu)).kurzref;
             nachbarGefunden = true;
@@ -307,7 +347,7 @@ export function handleCheckQuote(rawArgs: unknown) {
       // mit Ausgaben ohne Grenze; über die angefragte wird dabei nichts sichtbar.
       const passt = freieAusgaben().filter((a) => {
         if (a === c) return false;
-        const probe = pruefeGegen(stuecke, a, t.bookId, t.chapter, t.verses);
+        const probe = probiere(stuecke, a, t);
         return probe !== null && probe.urteil === "woertlich";
       });
       if (passt.length > 0) eintrag["passt_zu"] = passt;
@@ -333,15 +373,25 @@ export function handleCheckQuote(rawArgs: unknown) {
     );
   }
   for (const [code, b] of budgets) {
-    if (b.verseMax === null) continue;
-    const betroffen = eintraege.filter((x) =>
-      (x["kandidaten"] as KandidatStatus[] | undefined)?.some((k) => k.status === "ohne_pruefung") && x["translation"] === TRANSLATIONS[code].name
-    );
-    if (betroffen.length === 0) continue;
+    if (!versGrenzeErreicht.has(code)) continue;
     hinweise.push(
       `Für die ${b.ausgabe} prüft dieser Server je Abruf höchstens ${b.verseMax} Verse, über alle ` +
         `Einträge zusammen. Kandidaten mit dem Status 'ohne_pruefung' wurden deshalb nicht geprüft; ` +
         `ein Eintrag ohne 'urteil' ist kein Befund über das Zitat.`
+    );
+  }
+  if (kandidatOhneRechnung) {
+    hinweise.push(
+      `Ein Abruf vergleicht höchstens ${MAX_WORTPAARE} Wortpaare (Zitatwort gegen Verswort), über alle Einträge ` +
+        "zusammen. Kandidaten mit dem Status 'ohne_pruefung' passten nicht mehr hinein; ein Eintrag ohne " +
+        "'urteil' ist kein Befund über das Zitat. Diese Einträge in einem neuen Abruf schicken, am besten " +
+        "mit einer engeren Stelle als einem ganzen Kapitel."
+    );
+  }
+  if (probeOhneRechnung) {
+    hinweise.push(
+      "Nicht jedes abweichende Zitat wurde noch in den Nachbarversen und in den anderen Ausgaben gesucht, weil " +
+        "der Abruf seine Rechengrenze erreicht hat: Fehlen 'nachbarvers' und 'passt_zu', ist das hier keine Auskunft."
     );
   }
   if (ohneNachbarProbe) {

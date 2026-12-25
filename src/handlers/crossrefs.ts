@@ -18,6 +18,7 @@
  */
 
 import {
+  HTTP_MODE,
   availableTranslations,
   stmtKapitelLaenge,
   stmtParallelGroups,
@@ -47,6 +48,7 @@ import {
   getBookDisplayName,
   jsonResult,
   leeresErgebnis,
+  mehrdeutigesBuch,
   markerAbschnitt,
   markerBisVers,
   nennungHinweis,
@@ -346,6 +348,8 @@ export function handleCrossrefs(args: {
     return bookNotFound(book);
   }
 
+  const buchHinweis = mehrdeutigesBuch(book, bookId);
+
   // Zuerst die Parallelstellen, dann die Verweise: `nimmGanz` sperrt nach der
   // ersten Ablehnung, und wer hier tauscht, liefert bei der Schlachter 2000 in
   // 6,2 % der Abrufe mit dem Vorgabelimit gar keinen Parallelstellen-Wortlaut
@@ -363,7 +367,13 @@ export function handleCrossrefs(args: {
     // ausscheidet, heißt die leere Liste „dieser Vers hat keinen Verweis", und
     // das trifft auf 1738 der 31 102 Verse zu (gemessen 17.11.2026).
     if (!stmtXrefs) {
-      return errorResult(`Keine Querverweise für ${stelle} gefunden.`, "bestand");
+      return errorResult(
+        `Für ${stelle} gibt es keine Parallelstelle, und Querverweise sind hier nicht geladen. ` +
+          (HTTP_MODE
+            ? "Das lässt sich nur serverseitig beheben; ein erneuter Aufruf hilft nicht."
+            : "Bitte 'bun run download:crossrefs' ausführen."),
+        "bestand"
+      );
     }
     if (!stmtVerse.get(translation, bookId, chapter, verse)) {
       return errorResult(
@@ -377,6 +387,7 @@ export function handleCrossrefs(args: {
       gesamt: 0,
       verweise: [],
       hinweis: [
+        ...(buchHinweis !== null ? [buchHinweis] : []),
         `Keine Querverweise für ${stelle} gefunden.`,
         ...abfrageZaehlung(bookId, chapter, translation),
       ].join(" "),
@@ -491,10 +502,17 @@ export function handleCrossrefs(args: {
   // `gekuerzt` meint allein die zweite; für die erste steht `gesamt` da, und der
   // Satz unten nennt beide Zahlen. Ohne ihn sah eine auf 10 von 62 gekürzte
   // Antwort vollständig aus.
-  const gesamt = stmtXrefsCount?.get(bookId, chapter, verse)?.n ?? verweise.length;
+  // Ohne den Verweisdatensatz gibt es keine Zahl: Eine Null läse sich als „dieser
+  // Vers hat keine Verweise" (25.12.2026).
+  const gesamt = stmtXrefsCount === null ? null : (stmtXrefsCount.get(bookId, chapter, verse)?.n ?? 0);
   const verschoben = verweise.filter((v) => "zaehlung_abweichend" in v).length;
   const hinweise = [
-    gesamt > verweise.length
+    buchHinweis,
+    gesamt === null
+      ? "Querverweise sind auf diesem Server nicht geladen, deshalb fehlt 'gesamt' und 'verweise' ist " +
+        "leer; über den Vers sagt das nichts. Enthalten sind nur die Parallelstellen."
+      : null,
+    gesamt !== null && gesamt > verweise.length
       ? `Nur die ${verweise.length} bestbewerteten von ${gesamt} Verweisen gelistet` +
         (verweise.length < XREF_LIMIT.max
           ? " (limit erhöhen)."
@@ -530,7 +548,7 @@ export function handleCrossrefs(args: {
   ].filter((h): h is string => h !== null);
   const response = {
     ...stellenangabe(bookId, chapter, verse),
-    gesamt,
+    ...(gesamt !== null ? { gesamt } : {}),
     verweise,
     ...(parallel.gruppen.length > 0
       ? { parallelen: { gruppen: parallel.gruppen, stellen: parallel.stellen } }
